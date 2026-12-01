@@ -106,7 +106,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // FICHES D'INTERVENTION TECHNIQUE
   listes: {
     get: (categorie) => ipcRenderer.invoke('listes:get', categorie),
-    add: (categorie, valeur) => ipcRenderer.invoke('listes:add', categorie, valeur)
+    add: (categorie, valeur) => ipcRenderer.invoke('listes:add', categorie, valeur),
+    delete: (categorie, valeur) => ipcRenderer.invoke('listes:delete', categorie, valeur)
   },
   interventions: {
     getAll: () => ipcRenderer.invoke('interventions:getAll'),

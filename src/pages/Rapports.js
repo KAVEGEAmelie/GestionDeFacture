@@ -29,6 +29,7 @@ import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import useBulkSelection, { bulkDelete } from '../hooks/useBulkSelection';
 import useObjetSuggestions from '../hooks/useObjetSuggestions';
+import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
 import SearchableSelect from '../components/Inputs/SearchableSelect';
 import './Clients.css';
 import './Proformas.css';
@@ -52,6 +53,23 @@ const Rapports = () => {
 
   const objetsExistants = useMemo(() => rapports.map((r) => r.objet), [rapports]);
   const [objetSuggestions, rememberObjet] = useObjetSuggestions(objetsExistants);
+
+  // Titres et contenus des sections des rapports existants (suggestions)
+  const textesRapports = useMemo(() => {
+    const titres = [];
+    const contenus = [];
+    rapports.forEach((r) => {
+      let sections = r.sections;
+      if (typeof sections === 'string') {
+        try { sections = JSON.parse(sections); } catch { sections = []; }
+      }
+      (Array.isArray(sections) ? sections : []).forEach((s) => {
+        if (s && s.titre) titres.push(s.titre);
+        if (s && s.contenu) contenus.push(s.contenu);
+      });
+    });
+    return { titres, contenus };
+  }, [rapports]);
 
   const [formData, setFormData] = useState({
     date: today(),
@@ -379,6 +397,7 @@ const Rapports = () => {
         toast.success('Rapport créé avec succès.');
       }
       rememberObjet(data.objet);
+      memoriserTextesSaisis();
       await loadData();
       initialFormRef.current = null;
       closeModal();
@@ -794,11 +813,13 @@ const Rapports = () => {
                     <GripVertical size={13} />
                     {index + 1}
                   </span>
-                  <input
-                    type="text"
+                  <TexteSuggestions
+                    liste="rapport_section_titre"
                     className="rapport-section__title"
+                    wrapperStyle={{ flex: 1 }}
                     value={section.titre}
-                    onChange={(e) => updateSection(index, 'titre', e.target.value)}
+                    onChange={(v) => updateSection(index, 'titre', v)}
+                    extra={textesRapports.titres}
                     placeholder="Titre de la section (ex : Constats)"
                   />
                   <div className="rapport-section__actions">
@@ -856,11 +877,14 @@ const Rapports = () => {
                   </button>
                 </div>
 
-                <textarea
-                  ref={(el) => (textareaRefs.current[index] = el)}
+                <TexteSuggestions
+                  liste="rapport_section_contenu"
+                  multiline
+                  inputRef={(el) => (textareaRefs.current[index] = el)}
                   className="rapport-section__body"
                   value={section.contenu}
-                  onChange={(e) => updateSection(index, 'contenu', e.target.value)}
+                  onChange={(v) => updateSection(index, 'contenu', v)}
+                  extra={textesRapports.contenus}
                   placeholder={'Décrivez cette section…\n\nExemple :\nÉtat des lieux :\n• Premier constat\n• Second constat'}
                   rows={6}
                 />

@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Download, Upload, Lock, ShieldCheck, ShieldOff, KeyRound, Copy, FolderOpen, X } from 'lucide-react';
+import { Save, Download, Upload, Lock, ShieldCheck, ShieldOff, KeyRound, Copy, FolderOpen, X, Database } from 'lucide-react';
 import { useToast } from '../components/Toast/ToastProvider';
 import { useConfirm } from '../components/ConfirmDialog/ConfirmProvider';
 import { getErrorMessage } from '../utils/errors';
+import { insererDonneesTest } from '../utils/donneesTest';
 import './Clients.css';
+
+// Bouton de données de test : visible uniquement avec `npm run dev`.
+const MODE_DEV = process.env.NODE_ENV === 'development';
 
 const anneeCourante = new Date().getFullYear();
 
@@ -273,6 +277,27 @@ const Parametres = () => {
       }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Erreur lors de la sauvegarde.'));
+    }
+  };
+
+  const [etapeTest, setEtapeTest] = useState('');
+
+  const handleDonneesTest = async () => {
+    const ok = await confirm({
+      title: 'Insérer des données de test',
+      message: "Des clients, produits, proformas, factures (payées, par situations, avec avoirs), bordereaux, appels d'offres, versements TVA, rapports, attestations et fiches d'intervention vont être ajoutés à la base actuelle. Pensez à sauvegarder la base avant si elle contient de vraies données. Continuer ?",
+      confirmText: 'Insérer',
+    });
+    if (!ok) return;
+    try {
+      const resume = await insererDonneesTest(setEtapeTest);
+      const detail = Object.entries(resume).map(([cle, n]) => `${n} ${cle}`).join(', ');
+      toast.success(`Données de test insérées : ${detail || 'rien de nouveau'}.`);
+      loadParametres();
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Erreur lors de l'insertion des données de test."));
+    } finally {
+      setEtapeTest('');
     }
   };
 
@@ -688,6 +713,20 @@ const Parametres = () => {
               )}
             </div>
           </div>
+
+          {MODE_DEV && (
+            <div className="form-section">
+              <h3 className="form-section-title">Données de test (mode développement)</h3>
+              <p style={{ color: '#6b7280', fontSize: '0.875rem', marginBottom: '1rem' }}>
+                Remplit tous les modules avec des exemples réalistes pour tester l'application.
+                Ce bouton n'apparaît pas dans la version installée.
+              </p>
+              <button type="button" className="btn btn-secondary" onClick={handleDonneesTest} disabled={!!etapeTest}>
+                <Database size={20} />
+                {etapeTest ? `Insertion : ${etapeTest}…` : 'Insérer des données de test'}
+              </button>
+            </div>
+          )}
 
           <div className="form-actions">
             <button 

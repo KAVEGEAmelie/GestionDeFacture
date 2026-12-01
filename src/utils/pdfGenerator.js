@@ -2336,6 +2336,314 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   return doc;
 };
 
+// ===== FICHE D'INTERVENTION RÉCAPITULATIVE (liée à une proforma) =====
+// Chaque champ est facultatif : une valeur saisie est imprimée, un champ vide
+// laisse une case ou des pointillés à remplir à la main.
+
+export const FIT_RECAP_APPRECIATION_OPTIONS = ['Très satisfaisante', 'Satisfaisante', 'Non satisfaisante'];
+
+export const FIT_RECAP_RECOMMANDATIONS_DEFAUT = [
+  'Afin de garantir la durabilité des équipements et la sécurité des données, In-Tel Services recommande :',
+  '• Maintenance préventive au moins une fois par trimestre et maintenance curative en cas de besoin.',
+  '• Installation d’un antivirus professionnel régulièrement mis à jour sur chaque poste informatique.',
+  '• Installation d’un onduleur adapté à chaque poste afin de prévenir la détérioration des disques durs et de limiter les risques de perte de données liés aux perturbations électriques.',
+  '• Sauvegarde régulière et sécurisée des données professionnelles.',
+  '• Mise à jour périodique des systèmes d’exploitation et des logiciels.',
+].join('\n');
+
+const dateFr = (value) => {
+  const s = String(value || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+};
+
+export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
+  const doc = new jsPDF();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const contentLeft = MARGIN;
+  const rightX = pageWidth - MARGIN;
+  const contentW = rightX - contentLeft;
+  const bottomLimit = pageHeight - 28;
+  const pointilles = (n) => '.'.repeat(n);
+  // Ligne de pointillés sur toute la largeur utile (police courante)
+  const lignePointillee = (yy) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.grey);
+    doc.text(pointilles(Math.floor(contentW / doc.getTextWidth('.'))), contentLeft, yy);
+  };
+
+  drawPageFrame(doc);
+  const header = await drawHeader(doc, parametres);
+  drawFooter(doc, parametres);
+
+  const newPage = () => {
+    doc.addPage();
+    drawPageFrame(doc);
+    drawFooter(doc, parametres);
+    return MARGIN + 8;
+  };
+  const ensureSpace = (yy, needed) => (yy + needed > bottomLimit ? newPage() : yy);
+  const tableDefaults = {
+    theme: 'grid',
+    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, valign: 'middle', cellPadding: 2.2 },
+    bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top' },
+    styles: { lineColor: COLORS.ink, lineWidth: 0.2 },
+    margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 28 },
+    didDrawPage: (data) => {
+      if (data.pageNumber > 1) { drawPageFrame(doc); drawFooter(doc, parametres); }
+    },
+  };
+
+  // Paragraphe gras/normal : [{ text, bold }] avec retour à la ligne
+  const paragraphe = (yy, segments, size = 9.2) => {
+    let x = contentLeft;
+    doc.setFontSize(size);
+    segments.forEach(({ text, bold, grey }) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setTextColor(...(grey ? COLORS.grey : COLORS.ink));
+      text.split(/(\s+)/).forEach((mot) => {
+        if (!mot) return;
+        const w = doc.getTextWidth(mot);
+        if (x + w > rightX && x > contentLeft && mot.trim()) { x = contentLeft; yy += 4.8; }
+        if (x === contentLeft && !mot.trim()) return;
+        doc.text(mot, x, yy);
+        x += w;
+      });
+    });
+    return yy + 6;
+  };
+  const valeur = (v, n = 30) => {
+    const s = String(v || '').trim();
+    return s ? { text: s, bold: true } : { text: pointilles(n), grey: true };
+  };
+
+  // --- Titre ---
+  let y = header.headerBottom + 10;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...COLORS.navy);
+  doc.text('FICHE D’INTERVENTION TECHNIQUE', pageWidth / 2, y, { align: 'center' });
+  y += 8;
+
+  // --- En-tête de la fiche ---
+  const proformaRef = fiche.proforma_numero
+    ? `Proforma n° ${fiche.proforma_numero}${fiche.proforma_date ? ` du ${dateFr(fiche.proforma_date)}` : ''}`
+    : '';
+  y = paragraphe(y, [
+    { text: 'Client : ', bold: true }, valeur(fiche.client_nom, 30),
+    { text: '   |   Référence : ', bold: true }, valeur(proformaRef, 40),
+  ]);
+  y = paragraphe(y, [
+    { text: 'Date(s) d’intervention : ' }, valeur(fiche.periode, 30),
+    { text: '    Technicien(s) : ' }, valeur(fiche.intervenant, 30),
+  ]);
+  y = paragraphe(y, [{ text: 'Objet : ', bold: true }, valeur(fiche.objet, 80)]);
+  y += 3;
+
+  // --- 1. Récapitulatif des prestations et contrôles ---
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '1. Récapitulatif des prestations et contrôles');
+  const lignes = (Array.isArray(fiche.recap_lignes) ? fiche.recap_lignes : [])
+    .filter((l) => l && ['service', 'prestations', 'controle'].some((k) => String(l[k] || '').trim()));
+  const lignesTableau = lignes.length ? lignes : Array.from({ length: 5 }, () => ({}));
+  const colCtrl = 48;
+  doc.autoTable({
+    ...tableDefaults,
+    startY: y - 2,
+    head: [['Service / équipement', 'Prestations selon proforma', 'Contrôle / résultat']],
+    // La dernière ligne de la 3e colonne est réservée aux cases OK / À vérifier
+    body: lignesTableau.map((l) => [
+      String(l.service || '').trim(),
+      String(l.prestations || '').trim(),
+      `${String(l.controle || '').trim()}\n `,
+    ]),
+    columnStyles: {
+      0: { cellWidth: 44, fontStyle: 'bold' },
+      1: { cellWidth: contentW - 44 - colCtrl },
+      2: { cellWidth: colCtrl },
+    },
+    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: lignes.length ? 0 : 12 },
+    didDrawCell: (data) => {
+      if (data.section !== 'body' || data.column.index !== 2) return;
+      const ligne = lignesTableau[data.row.index] || {};
+      const by = data.cell.y + data.cell.height - 2.6;
+      const x = data.cell.x + 2;
+      drawFitCheckboxV11(doc, x, by, ligne.resultat === 'ok');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...COLORS.ink);
+      doc.text('OK', x + 4.2, by);
+      const x2 = x + 13;
+      drawFitCheckboxV11(doc, x2, by, ligne.resultat === 'a_verifier');
+      doc.text('À vérifier', x2 + 4.2, by);
+    },
+  });
+  y = doc.lastAutoTable.finalY + 8;
+
+  // --- 2. Observations et recommandations ---
+  y = ensureSpace(y, 30);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '2. Observations et recommandations');
+  const reco = String(fiche.recommandations || '').trim();
+  doc.setFontSize(9.4);
+  if (reco) {
+    reco.split(/\n/).map((l) => l.trim()).filter(Boolean).forEach((ligne) => {
+      const puce = /^[•\-*]\s*/.test(ligne);
+      const texte = ligne.replace(/^[•\-*]\s*/, '');
+      const indent = puce ? 4 : 0;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...COLORS.ink);
+      const lignesTxt = doc.splitTextToSize(texte, contentW - indent);
+      lignesTxt.forEach((t, i) => {
+        y = ensureSpace(y, 5);
+        if (puce && i === 0) doc.text('•', contentLeft, y);
+        doc.text(t, contentLeft + indent, y);
+        y += 4.9;
+      });
+    });
+  } else {
+    doc.setTextColor(...COLORS.grey);
+    for (let i = 0; i < 3; i++) {
+      lignePointillee(y);
+      y += 6;
+    }
+  }
+  y += 5;
+
+  // --- 3.1. Validation par les responsables des services ---
+  const services = lignes.filter((l) => String(l.service || '').trim());
+  const lignesValidation = services.length ? services : Array.from({ length: 5 }, () => ({}));
+  y = ensureSpace(y, 30 + Math.min(lignesValidation.length, 3) * 11);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '3.1. Validation par les responsables des services / utilisateurs');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLORS.ink);
+  const intro31 = doc.splitTextToSize(
+    'Chaque responsable ou utilisateur confirme, par sa signature, la réalisation des prestations concernant son service et le bon fonctionnement des équipements après intervention.',
+    contentW
+  );
+  doc.text(intro31, contentLeft, y + 1.5);
+  y += intro31.length * 4.4 + 3.5;
+  doc.autoTable({
+    ...tableDefaults,
+    startY: y,
+    head: [['N°', 'Service concerné', 'Nom et prénom(s)', 'Date', 'Visa / Signature']],
+    body: lignesValidation.map((l, i) => [
+      String(i + 1).padStart(2, '0'),
+      String(l.service || '').trim(),
+      String(l.valid_nom || '').trim(),
+      dateFr(l.valid_date),
+      '',
+    ]),
+    headStyles: { ...tableDefaults.headStyles, halign: 'center' },
+    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: 11, valign: 'middle', fontSize: 8.4 },
+    columnStyles: {
+      0: { cellWidth: 14 },
+      1: { cellWidth: 46 },
+      2: { cellWidth: contentW - 14 - 46 - 26 - 32 },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 32 },
+    },
+  });
+  y = doc.lastAutoTable.finalY + 8;
+
+  // --- 3.2. Validation technique globale ---
+  y = ensureSpace(y, 42);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, `3.2. Validation technique globale${fiche.client_nom ? ` du ${fiche.client_nom}` : ''}`);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLORS.ink);
+  const intro32 = doc.splitTextToSize(
+    'Après vérification des prestations et validation par les services concernés, le responsable technique confirme la conformité des interventions et le bon fonctionnement des équipements réparés.',
+    contentW
+  );
+  doc.text(intro32, contentLeft, y + 1.5);
+  y += intro32.length * 4.4 + 5;
+  doc.text('Appréciation générale :', contentLeft, y);
+  let ax = contentLeft + doc.getTextWidth('Appréciation générale :') + 3;
+  FIT_RECAP_APPRECIATION_OPTIONS.forEach((option) => {
+    drawFitCheckboxV11(doc, ax, y, fiche.appreciation === option);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.ink);
+    doc.text(option, ax + 4.4, y);
+    ax += 4.4 + doc.getTextWidth(option) + 6;
+  });
+  y += 7;
+  doc.text('Observations éventuelles :', contentLeft, y);
+  y += 5.5;
+  const obs = String(fiche.observations_globales || '').trim();
+  if (obs) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...COLORS.navySoft);
+    doc.splitTextToSize(obs, contentW).forEach((t) => {
+      y = ensureSpace(y, 5);
+      doc.text(t, contentLeft, y);
+      y += 4.8;
+    });
+  } else {
+    doc.setTextColor(...COLORS.grey);
+    for (let i = 0; i < 2; i++) {
+      lignePointillee(y);
+      y += 6;
+    }
+  }
+  y += 5;
+
+  // --- 4. Visa et signatures ---
+  const signH = 46;
+  y = ensureSpace(y, signH + 12);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '4. VISA ET SIGNATURES');
+  const blocs = [
+    { titre: `Pour ${parametres.entreprise_nom || 'In-Tel Services'}`, role: 'Directeur / Responsable de l’intervention', nom: fiche.signataire_its_nom, date: fiche.signataire_its_date },
+    { titre: `Pour ${fiche.client_nom ? `le ${fiche.client_nom}` : 'le client'}`, role: 'Responsable technique', nom: fiche.signataire_client_nom, date: fiche.signataire_client_date },
+  ];
+  const blocW = contentW / 2;
+  doc.setDrawColor(...COLORS.ink);
+  doc.setLineWidth(0.3);
+  doc.rect(contentLeft, y, contentW, signH, 'S');
+  doc.line(contentLeft + blocW, y, contentLeft + blocW, y + signH);
+  blocs.forEach((b, i) => {
+    const x = contentLeft + i * blocW;
+    const cx = x + blocW / 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.setTextColor(...COLORS.ink);
+    doc.text(doc.splitTextToSize(b.titre, blocW - 6)[0], cx, y + 5, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.text(b.role, cx, y + 10, { align: 'center' });
+    doc.setFontSize(8.6);
+    [['Nom : ', b.nom], ['Date : ', dateFr(b.date)]].forEach(([label, v], k) => {
+      const ly = y + 16 + k * 6;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...COLORS.ink);
+      doc.text(label, x + 3, ly);
+      const lw = doc.getTextWidth(label);
+      if (String(v || '').trim()) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(...COLORS.navySoft);
+        doc.text(doc.splitTextToSize(String(v), blocW - lw - 8)[0], x + 3 + lw, ly);
+      } else {
+        doc.setTextColor(...COLORS.grey);
+        doc.text(pointilles(55), x + 3 + lw, ly);
+      }
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.ink);
+    doc.text('Signature et cachet :', x + 3, y + 28);
+  });
+
+  // Numérotation des pages
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...COLORS.grey);
+    doc.text(`Page ${p} / ${totalPages}`, pageWidth / 2, pageHeight - 8, { align: 'center' });
+  }
+
+  return doc;
+};
+
 // ===== FICHE D'INTERVENTION TECHNIQUE (modèle simplifié) =====
 
 export const FIT_CATEGORIE_OPTIONS = ['Informatique', 'Réseau informatique', 'Bureautique'];
