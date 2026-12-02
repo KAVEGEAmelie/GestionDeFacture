@@ -2152,7 +2152,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
     { t: 'f', label: 'N° série / Inventaire :', value: fiche.num_serie || '', w: 55 },
   ]);
   flowRow([
-    { t: 'f', label: 'Accessoires reçus :', value: fiche.accessoires || '', w: 62 },
+    { t: 'f', label: 'Accessoire(s) reçu(s) :', value: fiche.accessoires || '', w: 62 },
     { t: 'b', text: 'État réception :' },
     ...FIT_V11_ETAT_RECEPTION_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.etat_reception === l })),
   ]);
@@ -2257,7 +2257,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, "8. ÉTAT FINAL DE L'INTERVENTION");
   flowRow(FIT_V11_ETAT_FINAL_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.statut_final === l })));
   flowRow([
-    { t: 'b', text: 'Équipement :' },
+    { t: 'b', text: 'Équipement(s) :' },
     ...FIT_V11_EQUIP_FINAL_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.equip_final === l })),
   ]);
   const finDate = fiche.fin ? new Date(fiche.fin) : null;
@@ -2462,7 +2462,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   doc.autoTable({
     ...tableDefaults,
     startY: y - 2,
-    head: [['Service / équipement', 'Prestations selon proforma', 'Contrôle / résultat']],
+    head: [['Service(s) / équipement(s)', 'Prestation(s) selon proforma', 'Contrôle(s) / résultat']],
     // La dernière ligne de la 3e colonne est réservée aux cases OK / À vérifier
     body: lignesTableau.map((l) => [
       String(l.service || '').trim(),
@@ -2538,7 +2538,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   doc.autoTable({
     ...tableDefaults,
     startY: y,
-    head: [['N°', 'Service concerné', 'Nom et prénom(s)', 'Date', 'Visa / Signature']],
+    head: [['N°', 'Service(s) concerné(s)', 'Nom et prénom(s)', 'Date', 'Visa / Signature']],
     body: lignesValidation.map((l, i) => [
       String(i + 1).padStart(2, '0'),
       String(l.service || '').trim(),
@@ -2560,7 +2560,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
 
   // --- 3.2. Validation technique globale ---
   y = ensureSpace(y, 42);
-  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, `3.2. Validation technique globale${fiche.client_nom ? ` du ${fiche.client_nom}` : ''}`);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, `3.2. Validation technique globale${fiche.client_nom ? ` – ${fiche.client_nom}` : ''}`);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...COLORS.ink);
@@ -2606,7 +2606,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '4. VISA ET SIGNATURES');
   const blocs = [
     { titre: `Pour ${parametres.entreprise_nom || 'In-Tel Services'}`, role: 'Directeur / Responsable de l’intervention', nom: fiche.signataire_its_nom, date: fiche.signataire_its_date },
-    { titre: `Pour ${fiche.client_nom ? `le ${fiche.client_nom}` : 'le client'}`, role: 'Responsable technique', nom: fiche.signataire_client_nom, date: fiche.signataire_client_date },
+    { titre: `Pour ${fiche.client_nom || 'le client'}`, role: 'Responsable technique', nom: fiche.signataire_client_nom, date: fiche.signataire_client_date },
   ];
   const blocW = contentW / 2;
   doc.setDrawColor(...COLORS.ink);
@@ -2948,20 +2948,20 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
   ]);
   y += 4;
 
-  // === 2. ÉQUIPEMENT CONCERNÉ ===
+  // === 2. ÉQUIPEMENT(S) CONCERNÉ(S) ===
   const dCategorie = Array.isArray(fiche.categorie) ? fiche.categorie : [];
   const dEquip = Array.isArray(fiche.equipements) ? fiche.equipements : [];
   // Les choix personnalisés (ajoutés à la volée) s'affichent aussi, même hors liste fixe
   const categorieAffichees = Array.from(new Set([...FIT_CATEGORIE_OPTIONS, ...dCategorie]));
   const equipementsAffiches = Array.from(new Set([...FIT_EQUIPEMENT_OPTIONS, ...dEquip]));
   y = ensureSpace(y, 40);
-  y = drawFitSectionBar(doc, contentLeft, contentW, y, '2. ÉQUIPEMENT CONCERNÉ');
+  y = drawFitSectionBar(doc, contentLeft, contentW, y, '2. ÉQUIPEMENT(S) CONCERNÉ(S)');
   flowRow([
-    { t: 'b', text: 'Catégorie :' },
+    { t: 'b', text: 'Catégorie(s) :' },
     ...categorieAffichees.map((l) => ({ t: 'ck', label: l, on: dCategorie.includes(l) })),
   ]);
   flowRow([
-    { t: 'b', text: 'Équipement :' },
+    { t: 'b', text: 'Équipement(s) :' },
     ...equipementsAffiches.map((l) => ({ t: 'ck', label: l, on: dEquip.includes(l) })),
   ]);
   flowRow([
@@ -2982,15 +2982,15 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
   y += 2.5;
   drawTextBox('Détails', fiche.travaux_realises, 3);
 
-  // === 6. PIÈCES / MATÉRIEL UTILISÉ ===
-  drawTextBox('6. PIÈCES / MATÉRIEL UTILISÉ', fiche.materiels, 2);
+  // === 6. PIÈCE(S) / MATÉRIEL UTILISÉ(S) ===
+  drawTextBox('6. PIÈCE(S) / MATÉRIEL UTILISÉ(S)', fiche.materiels, 2);
 
   // === 7. RÉSULTAT DE L'INTERVENTION ===
   y = ensureSpace(y, 26);
   y = drawFitSectionBar(doc, contentLeft, contentW, y, "7. RÉSULTAT DE L'INTERVENTION");
   flowRow(FIT_RESULTAT_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.statut_final === l })));
   y += 2.5;
-  drawTextBox('Recommandation / Observation', fiche.recommandations, 3);
+  drawTextBox('Recommandation(s) / Observation(s)', fiche.recommandations, 3);
 
   // === 8. VALIDATION (signatures) ===
   y = ensureSpace(y, 50);

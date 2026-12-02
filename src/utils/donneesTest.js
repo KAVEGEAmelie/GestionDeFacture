@@ -185,7 +185,11 @@ export async function insererExempleFicheRecap(a = api()) {
   const p = await a.proformas.getById(proforma.id);
   const recapLignes = CHP_SECTIONS.map(([service, controle, articles], i) => ({
     service,
-    prestations: `${articles.map(([d, , q]) => (q > 1 ? `${d} (quantité ${q})` : d)).join(', ')}.`,
+    prestations: (() => {
+      // Même rédaction que le pré-remplissage : articles séparés par des virgules, « et » final
+      const mots = articles.map(([d, , q]) => (q > 1 ? `${d} (quantité ${q})` : d));
+      return `${mots.length > 1 ? `${mots.slice(0, -1).join(', ')} et ${mots[mots.length - 1]}` : mots[0]}.`;
+    })(),
     controle,
     // Les deux premières lignes remplies dans l'application, les autres à la main
     resultat: i === 0 ? 'ok' : i === 1 ? 'a_verifier' : '',

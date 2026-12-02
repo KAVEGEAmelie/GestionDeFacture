@@ -110,7 +110,15 @@ const lignesRecapDepuisProforma = (lignesProforma) => {
     const designation = trim(l.designation);
     if (designation) groupe.articles.push(quantite > 1 ? `${designation} (quantité ${quantite})` : designation);
   });
-  return groupes.map((g) => nouvelleLigneRecap(g.section, g.articles.length ? `${g.articles.join(', ')}.` : ''));
+  return groupes.map((g) => nouvelleLigneRecap(g.section, phraseArticles(g.articles)));
+};
+
+// « Antenne M5, Câble, Mât » -> « Antenne M5, Câble et Mât. »
+// L'écriture des articles est conservée (marques : Windows, Canon, HP…).
+const phraseArticles = (mots) => {
+  if (!mots.length) return '';
+  const phrase = mots.length > 1 ? `${mots.slice(0, -1).join(', ')} et ${mots[mots.length - 1]}` : mots[0];
+  return /[.!?]$/.test(phrase) ? phrase : `${phrase}.`;
 };
 
 // Services sans doublon ni entrée vide, dans l'ordre de saisie.
@@ -826,7 +834,7 @@ const Interventions = () => {
                 <th onClick={() => toggleSort('numero')} style={{ cursor: 'pointer' }}>N°{sortMark('numero')}</th>
                 <th onClick={() => toggleSort('date')} style={{ cursor: 'pointer' }}>Date{sortMark('date')}</th>
                 <th onClick={() => toggleSort('client_nom')} style={{ cursor: 'pointer' }}>Client{sortMark('client_nom')}</th>
-                <th onClick={() => toggleSort('intervenant')} style={{ cursor: 'pointer' }}>Intervenant{sortMark('intervenant')}</th>
+                <th onClick={() => toggleSort('intervenant')} style={{ cursor: 'pointer' }}>Intervenant(s){sortMark('intervenant')}</th>
                 <th onClick={() => toggleSort('statut_final')} style={{ cursor: 'pointer' }}>Statut{sortMark('statut_final')}</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -986,7 +994,7 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">2. Équipement concerné</span>
             <div className="form-group">
-              <label>Catégorie</label>
+              <label>Catégorie(s)</label>
               {renderCheckGrid('categorie', categorieOptions)}
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <input
@@ -1016,7 +1024,7 @@ const Interventions = () => {
               </div>
             </div>
             <div className="form-group">
-              <label>Équipement</label>
+              <label>Équipement(s)</label>
               {renderCheckGrid('equipements', equipementOptions)}
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <input
@@ -1093,7 +1101,7 @@ const Interventions = () => {
               {renderRadioRow('statut_final', FIT_RESULTAT_OPTIONS)}
             </div>
             <div className="form-group">
-              <label>Recommandation / Observation</label>
+              <label>Recommandation(s) / Observation(s)</label>
               {texte('recommandations')}
             </div>
           </section>
@@ -1170,7 +1178,7 @@ const Interventions = () => {
                 <input type="text" value={formData.num_serie} onChange={(e) => handleChange('num_serie', e.target.value)} />
               </div>
               <div className="form-group">
-                <label>Accessoires reçus</label>
+                <label>Accessoire(s) reçu(s)</label>
                 {texte('accessoires', { multiline: false, placeholder: "Ex : câble d'alimentation, sacoche..." })}
               </div>
             </div>
@@ -1278,7 +1286,7 @@ const Interventions = () => {
               {renderRadioRow('statut_final', FIT_V11_ETAT_FINAL_OPTIONS)}
             </div>
             <div className="form-group">
-              <label>Équipement</label>
+              <label>Équipement(s)</label>
               {renderRadioRow('equip_final', FIT_V11_EQUIP_FINAL_OPTIONS)}
             </div>
             <div className="form-row">
@@ -1399,11 +1407,11 @@ const Interventions = () => {
                 </div>
                 <div className="form-row" style={{ gridTemplateColumns: '1fr 2fr 1fr' }}>
                   <div className="form-group">
-                    <label>Service / équipement</label>
+                    <label>Service(s) / équipement(s)</label>
                     <input type="text" value={l.service} onChange={(e) => updateLigneRecap(index, 'service', e.target.value)} placeholder="Ex : Maison du Directeur – Wi-Fi" />
                   </div>
                   <div className="form-group">
-                    <label>Prestations selon proforma</label>
+                    <label>Prestation(s) selon proforma</label>
                     <TexteSuggestions
                       liste="prestations"
                       multiline
@@ -1414,7 +1422,7 @@ const Interventions = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label>Contrôle</label>
+                    <label>Contrôle(s)</label>
                     <TexteSuggestions
                       liste="controle"
                       value={l.controle}
@@ -1443,7 +1451,7 @@ const Interventions = () => {
                     </div>
                   </div>
                   <div className="form-group">
-                    <label>Validé par (nom et prénoms)</label>
+                    <label>Validé par (nom et prénom(s))</label>
                     <input type="text" value={l.valid_nom} onChange={(e) => updateLigneRecap(index, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
                   </div>
                   <div className="form-group">
