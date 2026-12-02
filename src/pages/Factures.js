@@ -10,6 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog/ConfirmProvider';
 import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import useBulkSelection, { bulkDelete } from '../hooks/useBulkSelection';
+import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
 import './Clients.css';
 import './Proformas.css';
 import { useNavigate } from 'react-router-dom';
@@ -246,6 +247,7 @@ const Factures = () => {
         lignes
       });
       toast.success(`Facture ${editingFacture.numero} modifiée avec succès.`);
+      memoriserTextesSaisis();
       setEditModalOpen(false);
       setEditingFacture(null);
       loadData();
@@ -359,6 +361,7 @@ const Factures = () => {
         lignes,
       });
       toast.success(`Avoir ${res.numero} créé. Vous le retrouvez dans le menu Avoirs.`);
+      memoriserTextesSaisis();
       closeAvoir();
       loadData();
     } catch (error) {
@@ -1029,12 +1032,15 @@ const Factures = () => {
                                 )}
                               </div>
                               {(openDescRows[index] || String(ligne.description || '').trim()) ? (
-                                <textarea
+                                <TexteSuggestions
+                                  liste="ligne_description"
+                                  multiline
                                   value={ligne.description || ''}
-                                  onChange={(e) => editLigneChange(index, 'description', e.target.value)}
+                                  onChange={(v) => editLigneChange(index, 'description', v)}
                                   placeholder="Description détaillée (optionnel)"
                                   rows={2}
-                                  style={{ marginTop: 4, width: '100%', fontSize: '0.8rem', resize: 'vertical', border: '1px solid #e5e7eb', borderRadius: 6, padding: '0.4rem 0.6rem', color: 'inherit', background: '#fff' }}
+                                  className="ligne-description-saisie"
+                                  wrapperStyle={{ marginTop: 4 }}
                                 />
                               ) : null}
                             </td>
@@ -1185,12 +1191,11 @@ const Factures = () => {
 
               <div className="form-group">
                 <label>Motif *</label>
-                <input
-                  type="text"
+                <TexteSuggestions
+                  liste="avoir_motif"
                   value={avoirForm.motif}
-                  onChange={(e) => setAvoirForm((prev) => ({ ...prev, motif: e.target.value }))}
+                  onChange={(motif) => setAvoirForm((prev) => ({ ...prev, motif }))}
                   placeholder="Ex : erreur de quantité, retour de matériel, remise accordée…"
-                  required
                 />
               </div>
 

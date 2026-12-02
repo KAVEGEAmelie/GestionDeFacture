@@ -2206,6 +2206,11 @@ ipcMain.handle('listes:add', (event, categorie, valeur) => {
   return { success: true };
 });
 
+ipcMain.handle('listes:delete', (event, categorie, valeur) => {
+  db.prepare('DELETE FROM listes_choix WHERE categorie = ? AND valeur = ?').run(categorie, String(valeur || '').trim());
+  return { success: true };
+});
+
 ipcMain.handle('tva:getStats', () => {
   const nonVersee = db.prepare(
     "SELECT COALESCE(SUM(tva), 0) as total, COUNT(*) as count FROM factures WHERE tva_declenchee = 1 AND tva_versee = 0 AND tva > 0"

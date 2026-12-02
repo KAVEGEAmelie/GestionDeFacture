@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Eye, Edit2, Trash2, Printer, Download, FileCheck, RotateCcw, X } from 'lucide-react';
+import { Plus, Eye, Edit2, Trash2, Printer, Download, FileCheck, RotateCcw, X, ChevronUp, ChevronDown } from 'lucide-react';
 import Modal from '../components/modals/Modal';
 import FilterBar from '../components/Filters/FilterBar';
 import PeriodFilter from '../components/Filters/PeriodFilter';
@@ -7,6 +7,9 @@ import { inDateRange, today } from '../utils/dateFilters';
 import {
   generateInterventionPDF,
   generateInterventionV11PDF,
+  generateInterventionRecapPDF,
+  FIT_RECAP_APPRECIATION_OPTIONS,
+  FIT_RECAP_RECOMMANDATIONS_DEFAUT,
   FIT_CATEGORIE_OPTIONS,
   FIT_EQUIPEMENT_OPTIONS,
   FIT_TRAVAUX_OPTIONS,
@@ -26,6 +29,7 @@ import { useConfirm } from '../components/ConfirmDialog/ConfirmProvider';
 import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import SearchableSelect from '../components/Inputs/SearchableSelect';
+import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
 import './Clients.css';
 import './Proformas.css';
 import './RapportsModal.css';
@@ -72,13 +76,57 @@ const buildDefaultForm = () => ({
   prochaine_action: '',
   obs_client: '',
   materiels_v11: [],
+  // Champs propres au modèle récapitulatif (lié à une proforma)
+  proforma_id: null,
+  proforma_numero: '',
+  proforma_date: '',
+  periode: '',
+  objet: '',
+  recap_lignes: [],
+  appreciation: '',
+  observations_globales: '',
+  signataire_its_nom: '',
+  signataire_its_date: '',
+  signataire_client_nom: '',
+  signataire_client_date: '',
 });
+
+// Ligne du tableau récapitulatif : resultat = '' (case vide), 'ok' ou 'a_verifier'
+const nouvelleLigneRecap = (service = '', prestations = '') => ({
+  service, prestations, controle: '', resultat: '', valid_nom: '', valid_date: '',
+});
+
+// Lignes de proforma regroupées par section : une ligne par service / équipement
+const lignesRecapDepuisProforma = (lignesProforma) => {
+  const groupes = [];
+  (lignesProforma || []).forEach((l) => {
+    const section = trim(l.section_titre);
+    let groupe = groupes.find((g) => g.section === section);
+    if (!groupe) {
+      groupe = { section, articles: [] };
+      groupes.push(groupe);
+    }
+    const quantite = Number(l.quantite) || 0;
+    const designation = trim(l.designation);
+    if (designation) groupe.articles.push(quantite > 1 ? `${designation} (quantité ${quantite})` : designation);
+  });
+  return groupes.map((g) => nouvelleLigneRecap(g.section, phraseArticles(g.articles)));
+};
+
+// « Antenne M5, Câble, Mât » -> « Antenne M5, Câble et Mât. »
+// L'écriture des articles est conservée (marques : Windows, Canon, HP…).
+const phraseArticles = (mots) => {
+  if (!mots.length) return '';
+  const phrase = mots.length > 1 ? `${mots.slice(0, -1).join(', ')} et ${mots[mots.length - 1]}` : mots[0];
+  return /[.!?]$/.test(phrase) ? phrase : `${phrase}.`;
+};
 
 // Services sans doublon ni entrée vide, dans l'ordre de saisie.
 const nettoyerServices = (services) => Array.from(new Set(arr(services).map(trim).filter(Boolean)));
 
 const toStoredRecord = (form) => {
   const estV11 = form.modele === 'v11';
+  if (form.modele === 'recap') return toStoredRecap(form);
   const services = nettoyerServices(form.services);
   const details = {
     modele: form.modele || 'simplifie',
@@ -127,6 +175,50 @@ const toStoredRecord = (form) => {
   };
 };
 
+// Modèle récapitulatif : tout est dans `details` ; quelques champs sont
+// recopiés dans les colonnes pour la liste et la recherche.
+const toStoredRecap = (form) => {
+  const recapLignes = arr(form.recap_lignes)
+    .map((l) => ({
+      service: trim(l.service),
+      prestations: trim(l.prestations),
+      controle: trim(l.controle),
+      resultat: ['ok', 'a_verifier'].includes(l.resultat) ? l.resultat : '',
+      valid_nom: trim(l.valid_nom),
+      valid_date: l.valid_date || '',
+    }))
+    .filter((l) => l.service || l.prestations || l.controle);
+  const services = nettoyerServices(recapLignes.map((l) => l.service));
+  const details = {
+    modele: 'recap',
+    services,
+    proforma_id: form.proforma_id || null,
+    proforma_numero: trim(form.proforma_numero),
+    proforma_date: form.proforma_date || '',
+    periode: trim(form.periode),
+    objet: trim(form.objet),
+    recap_lignes: recapLignes,
+    recommandations: String(form.recommandations || '').trim(),
+    appreciation: form.appreciation || '',
+    observations_globales: trim(form.observations_globales),
+    signataire_its_nom: trim(form.signataire_its_nom),
+    signataire_its_date: form.signataire_its_date || '',
+    signataire_client_nom: trim(form.signataire_client_nom),
+    signataire_client_date: form.signataire_client_date || '',
+  };
+  return {
+    date: form.date,
+    intervenant: trim(form.intervenant),
+    client_nom: trim(form.client_nom),
+    client_adresse: services.join(', '),
+    client_contact: trim(form.client_contact),
+    description_probleme: details.objet,
+    statut_final: details.appreciation,
+    ...details,
+    details,
+  };
+};
+
 const toForm = (record) => {
   const base = buildDefaultForm();
   const form = { ...base };
@@ -134,7 +226,8 @@ const toForm = (record) => {
     if (record[key] !== undefined && record[key] !== null) form[key] = record[key];
   });
   form.date = record.date || todayISO();
-  form.modele = record.modele === 'v11' ? 'v11' : 'simplifie';
+  form.modele = ['v11', 'recap'].includes(record.modele) ? record.modele : 'simplifie';
+  form.recap_lignes = arr(record.recap_lignes).map((l) => ({ ...nouvelleLigneRecap(), ...l }));
   // Fiches enregistrées avant les services multiples : un seul service,
   // stocké en texte dans client_adresse.
   form.services = Array.isArray(record.services) && record.services.length
@@ -172,6 +265,7 @@ const Interventions = () => {
   const [sitesServices, setSitesServices] = useState([]);
   const [demandeurs, setDemandeurs] = useState([]);
   const [responsables, setResponsables] = useState([]);
+  const [proformas, setProformas] = useState([]);
   const [categorieOptions, setCategorieOptions] = useState(FIT_CATEGORIE_OPTIONS);
   const [equipementOptions, setEquipementOptions] = useState(FIT_EQUIPEMENT_OPTIONS);
   const [newCategorie, setNewCategorie] = useState('');
@@ -223,11 +317,44 @@ const Interventions = () => {
         setResponsables(responsablesData || []);
         setCategorieOptions((prev) => Array.from(new Set([...prev, ...(categoriesData || [])])));
         setEquipementOptions((prev) => Array.from(new Set([...prev, ...(equipementsData || [])])));
+        // Proformas pour la fiche récapitulative (chargement non bloquant)
+        window.electronAPI.proformas.getAll().then((data) => setProformas(data || [])).catch(() => {});
       } catch (error) {
         toast.error(getErrorMessage(error, 'Impossible de charger les données.'));
       }
     })();
   }, [toast]);
+
+  // Textes déjà écrits dans les fiches existantes, par champ (suggestions)
+  const textesExistants = useMemo(() => {
+    const champs = {};
+    const ajouter = (champ, v) => {
+      if (typeof v === 'string' && v.trim()) (champs[champ] = champs[champ] || []).push(v);
+    };
+    interventions.forEach((f) => {
+      ['description_probleme', 'diagnostic', 'travaux_realises', 'materiels', 'recommandations', 'data_obs',
+        'obs_client', 'accessoires', 'prochaine_action', 'donnees_autres', 'observations_globales', 'periode']
+        .forEach((champ) => ajouter(champ, f[champ]));
+      arr(f.recap_lignes).forEach((l) => {
+        ajouter('prestations', l.prestations);
+        ajouter('controle', l.controle);
+      });
+    });
+    return champs;
+  }, [interventions]);
+
+  // Zone de texte avec suggestions : `champ` = nom du champ du formulaire
+  const texte = (champ, { rows = 3, placeholder, multiline = true } = {}) => (
+    <TexteSuggestions
+      liste={champ}
+      value={formData[champ]}
+      onChange={(v) => handleChange(champ, v)}
+      extra={textesExistants[champ]}
+      multiline={multiline}
+      rows={rows}
+      placeholder={placeholder}
+    />
+  );
 
   const formatDate = (value) => (value ? new Date(value).toLocaleDateString('fr-FR') : '-');
 
@@ -487,6 +614,76 @@ const Interventions = () => {
     }));
   };
 
+  // --- Fiche récapitulative ---
+  const changerModele = (modele) => {
+    setFormData((prev) => ({
+      ...prev,
+      modele,
+      recommandations: modele === 'recap' && !trim(prev.recommandations)
+        ? FIT_RECAP_RECOMMANDATIONS_DEFAUT
+        : prev.recommandations,
+    }));
+  };
+
+  const handleProformaSelect = async (proformaId) => {
+    if (!proformaId) return;
+    const dejaRempli = arr(formData.recap_lignes).some((l) => trim(l.prestations) || trim(l.controle));
+    if (dejaRempli) {
+      const ok = await confirm({
+        title: 'Remplacer le tableau ?',
+        message: 'Les lignes du tableau récapitulatif vont être remplacées par celles de la proforma choisie.',
+        confirmText: 'Remplacer',
+      });
+      if (!ok) return;
+    }
+    try {
+      const p = await window.electronAPI.proformas.getById(Number(proformaId));
+      if (!p) return;
+      const lignes = lignesRecapDepuisProforma(p.lignes);
+      setFormData((prev) => ({
+        ...prev,
+        proforma_id: p.id,
+        proforma_numero: p.numero || '',
+        proforma_date: p.date || '',
+        client_nom: p.client_nom || prev.client_nom,
+        client_contact: p.client_telephone || prev.client_contact,
+        objet: p.objet || prev.objet,
+        recap_lignes: lignes.length ? lignes : [nouvelleLigneRecap()],
+      }));
+      if (lignes.length === 1 && !lignes[0].service) {
+        toast.info("Cette proforma n'a pas de sections : renseignez les services ligne par ligne.");
+      }
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Impossible de charger la proforma.'));
+    }
+  };
+
+  const updateLigneRecap = (index, key, value) => {
+    setFormData((prev) => {
+      const recap_lignes = [...arr(prev.recap_lignes)];
+      recap_lignes[index] = { ...recap_lignes[index], [key]: value };
+      return { ...prev, recap_lignes };
+    });
+  };
+
+  const addLigneRecap = () => {
+    setFormData((prev) => ({ ...prev, recap_lignes: [...arr(prev.recap_lignes), nouvelleLigneRecap()] }));
+  };
+
+  const removeLigneRecap = (index) => {
+    setFormData((prev) => ({ ...prev, recap_lignes: arr(prev.recap_lignes).filter((_, i) => i !== index) }));
+  };
+
+  const moveLigneRecap = (index, delta) => {
+    setFormData((prev) => {
+      const recap_lignes = [...arr(prev.recap_lignes)];
+      const cible = index + delta;
+      if (cible < 0 || cible >= recap_lignes.length) return prev;
+      [recap_lignes[index], recap_lignes[cible]] = [recap_lignes[cible], recap_lignes[index]];
+      return { ...prev, recap_lignes };
+    });
+  };
+
   const resetForm = async () => {
     const ok = await confirm({
       title: 'Réinitialiser le formulaire',
@@ -521,6 +718,8 @@ const Interventions = () => {
         await window.electronAPI.interventions.create(payload);
         toast.success('Fiche d\'intervention créée.');
       }
+      // Textes saisis mémorisés pour les suggestions (non bloquant)
+      memoriserTextesSaisis();
       const updated = await window.electronAPI.interventions.getAll();
       setInterventions(updated || []);
       // Mémorise technicien et site/service pour les prochaines fiches
@@ -529,7 +728,8 @@ const Interventions = () => {
           await window.electronAPI.listes.add('technicien', payload.intervenant);
           setTechniciens((prev) => (prev.includes(payload.intervenant) ? prev : [...prev, payload.intervenant].sort((a, b) => a.localeCompare(b, 'fr'))));
         }
-        for (const service of payload.services) {
+        // Fiche récapitulative : ses lignes sont des équipements, pas des sites
+        for (const service of payload.modele === 'recap' ? [] : payload.services) {
           await window.electronAPI.listes.add('site_service', service);
           setSitesServices((prev) => (prev.includes(service) ? prev : [...prev, service].sort((a, b) => a.localeCompare(b, 'fr'))));
         }
@@ -574,9 +774,11 @@ const Interventions = () => {
 
   const exportPdf = async (item, print = false, preview = false) => {
     try {
-      const doc = item.modele === 'v11'
-        ? await generateInterventionV11PDF(item, parametres)
-        : await generateInterventionPDF(item, parametres);
+      const generer = {
+        v11: generateInterventionV11PDF,
+        recap: generateInterventionRecapPDF,
+      }[item.modele] || generateInterventionPDF;
+      const doc = await generer(item, parametres);
       if (print) {
         doc.autoPrint();
         window.open(doc.output('bloburl'), '_blank');
@@ -632,7 +834,7 @@ const Interventions = () => {
                 <th onClick={() => toggleSort('numero')} style={{ cursor: 'pointer' }}>N°{sortMark('numero')}</th>
                 <th onClick={() => toggleSort('date')} style={{ cursor: 'pointer' }}>Date{sortMark('date')}</th>
                 <th onClick={() => toggleSort('client_nom')} style={{ cursor: 'pointer' }}>Client{sortMark('client_nom')}</th>
-                <th onClick={() => toggleSort('intervenant')} style={{ cursor: 'pointer' }}>Intervenant{sortMark('intervenant')}</th>
+                <th onClick={() => toggleSort('intervenant')} style={{ cursor: 'pointer' }}>Intervenant(s){sortMark('intervenant')}</th>
                 <th onClick={() => toggleSort('statut_final')} style={{ cursor: 'pointer' }}>Statut{sortMark('statut_final')}</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
@@ -696,7 +898,7 @@ const Interventions = () => {
                     <input
                       type="radio"
                       checked={formData.modele === 'simplifie'}
-                      onChange={() => handleChange('modele', 'simplifie')}
+                      onChange={() => changerModele('simplifie')}
                     />
                     Simplifiée (8 sections)
                   </label>
@@ -704,9 +906,17 @@ const Interventions = () => {
                     <input
                       type="radio"
                       checked={formData.modele === 'v11'}
-                      onChange={() => handleChange('modele', 'v11')}
+                      onChange={() => changerModele('v11')}
                     />
                     Complète V11 (11 sections)
+                  </label>
+                  <label style={checkboxRowStyle}>
+                    <input
+                      type="radio"
+                      checked={formData.modele === 'recap'}
+                      onChange={() => changerModele('recap')}
+                    />
+                    Récapitulative (liée à une proforma)
                   </label>
                 </div>
               </div>
@@ -717,13 +927,15 @@ const Interventions = () => {
                 <input type="text" value={editingNumero || 'Généré automatiquement'} readOnly />
               </div>
               <div className="form-group">
-                <label>Date intervention *</label>
+                <label>{formData.modele === 'recap' ? 'Date de la fiche *' : 'Date intervention *'}</label>
                 <input type="date" value={formData.date} onChange={(e) => handleChange('date', e.target.value)} />
               </div>
-              <div className="form-group">
-                <label>Heure</label>
-                <input type="time" value={formData.heure_arrivee} onChange={(e) => handleChange('heure_arrivee', e.target.value)} />
-              </div>
+              {formData.modele !== 'recap' ? (
+                <div className="form-group">
+                  <label>Heure</label>
+                  <input type="time" value={formData.heure_arrivee} onChange={(e) => handleChange('heure_arrivee', e.target.value)} />
+                </div>
+              ) : <div />}
               <div className="form-group">
                 <label>Technicien(s)</label>
                 <SearchableSelect
@@ -782,7 +994,7 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">2. Équipement concerné</span>
             <div className="form-group">
-              <label>Catégorie</label>
+              <label>Catégorie(s)</label>
               {renderCheckGrid('categorie', categorieOptions)}
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <input
@@ -812,7 +1024,7 @@ const Interventions = () => {
               </div>
             </div>
             <div className="form-group">
-              <label>Équipement</label>
+              <label>Équipement(s)</label>
               {renderCheckGrid('equipements', equipementOptions)}
               <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
                 <input
@@ -856,14 +1068,14 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">3. Panne / demande</span>
             <div className="form-group">
-              <textarea rows={3} value={formData.description_probleme} onChange={(e) => handleChange('description_probleme', e.target.value)} placeholder="Décrivez la panne ou la demande..." />
+              {texte('description_probleme', { placeholder: 'Décrivez la panne ou la demande...' })}
             </div>
           </section>
 
           <section className="form-section">
             <span className="form-section__eyebrow">4. Diagnostic</span>
             <div className="form-group">
-              <textarea rows={3} value={formData.diagnostic} onChange={(e) => handleChange('diagnostic', e.target.value)} placeholder="Constat technique..." />
+              {texte('diagnostic', { placeholder: 'Constat technique...' })}
             </div>
           </section>
 
@@ -872,14 +1084,14 @@ const Interventions = () => {
             {renderCheckGrid('travaux_types', FIT_TRAVAUX_OPTIONS)}
             <div className="form-group" style={{ marginTop: 10 }}>
               <label>Détails</label>
-              <textarea rows={3} value={formData.travaux_realises} onChange={(e) => handleChange('travaux_realises', e.target.value)} placeholder="Décrivez les travaux effectués..." />
+              {texte('travaux_realises', { placeholder: 'Décrivez les travaux effectués...' })}
             </div>
           </section>
 
           <section className="form-section">
             <span className="form-section__eyebrow">6. Pièces / matériel utilisé</span>
             <div className="form-group">
-              <textarea rows={3} value={formData.materiels} onChange={(e) => handleChange('materiels', e.target.value)} placeholder="Pièces, consommables ou matériel utilisés / remplacés..." />
+              {texte('materiels', { placeholder: 'Pièces, consommables ou matériel utilisés / remplacés...' })}
             </div>
           </section>
 
@@ -889,8 +1101,8 @@ const Interventions = () => {
               {renderRadioRow('statut_final', FIT_RESULTAT_OPTIONS)}
             </div>
             <div className="form-group">
-              <label>Recommandation / Observation</label>
-              <textarea rows={3} value={formData.recommandations} onChange={(e) => handleChange('recommandations', e.target.value)} />
+              <label>Recommandation(s) / Observation(s)</label>
+              {texte('recommandations')}
             </div>
           </section>
 
@@ -949,7 +1161,7 @@ const Interventions = () => {
             {renderCheckGrid('nature', FIT_V11_NATURE_OPTIONS)}
             <div className="form-group" style={{ marginTop: 10 }}>
               <label>Description de la demande / problème signalé</label>
-              <textarea rows={3} value={formData.description_probleme} onChange={(e) => handleChange('description_probleme', e.target.value)} placeholder="Décrivez la demande ou le problème signalé..." />
+              {texte('description_probleme', { placeholder: 'Décrivez la demande ou le problème signalé...' })}
             </div>
           </section>
 
@@ -966,8 +1178,8 @@ const Interventions = () => {
                 <input type="text" value={formData.num_serie} onChange={(e) => handleChange('num_serie', e.target.value)} />
               </div>
               <div className="form-group">
-                <label>Accessoires reçus</label>
-                <input type="text" value={formData.accessoires} onChange={(e) => handleChange('accessoires', e.target.value)} placeholder="Ex : câble d'alimentation, sacoche..." />
+                <label>Accessoire(s) reçu(s)</label>
+                {texte('accessoires', { multiline: false, placeholder: "Ex : câble d'alimentation, sacoche..." })}
               </div>
             </div>
             <div className="form-group">
@@ -979,14 +1191,14 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">3. Diagnostic / constat technique</span>
             <div className="form-group">
-              <textarea rows={4} value={formData.diagnostic} onChange={(e) => handleChange('diagnostic', e.target.value)} placeholder="Constat technique détaillé... Les paragraphes seront respectés sur le PDF." />
+              {texte('diagnostic', { rows: 4, placeholder: 'Constat technique détaillé... Les paragraphes seront respectés sur le PDF.' })}
             </div>
           </section>
 
           <section className="form-section">
             <span className="form-section__eyebrow">4. Travaux effectués</span>
             <div className="form-group">
-              <textarea rows={4} value={formData.travaux_realises} onChange={(e) => handleChange('travaux_realises', e.target.value)} placeholder="Décrivez les travaux effectués..." />
+              {texte('travaux_realises', { rows: 4, placeholder: 'Décrivez les travaux effectués...' })}
             </div>
           </section>
 
@@ -1053,13 +1265,9 @@ const Interventions = () => {
             <div className="form-group">
               <label>Données concernées</label>
               {renderCheckGrid('donnees', FIT_V11_DONNEES_OPTIONS)}
-              <input
-                type="text"
-                value={formData.donnees_autres}
-                onChange={(e) => handleChange('donnees_autres', e.target.value)}
-                placeholder="Autres données : préciser..."
-                style={{ marginTop: 6 }}
-              />
+              <div style={{ marginTop: 6 }}>
+                {texte('donnees_autres', { multiline: false, placeholder: 'Autres données : préciser...' })}
+              </div>
             </div>
             <div className="form-group">
               <label>Sécurité</label>
@@ -1067,7 +1275,7 @@ const Interventions = () => {
             </div>
             <div className="form-group">
               <label>Observation sur les données / la sécurité</label>
-              <textarea rows={3} value={formData.data_obs} onChange={(e) => handleChange('data_obs', e.target.value)} />
+              {texte('data_obs')}
             </div>
           </section>
 
@@ -1078,7 +1286,7 @@ const Interventions = () => {
               {renderRadioRow('statut_final', FIT_V11_ETAT_FINAL_OPTIONS)}
             </div>
             <div className="form-group">
-              <label>Équipement</label>
+              <label>Équipement(s)</label>
               {renderRadioRow('equip_final', FIT_V11_EQUIP_FINAL_OPTIONS)}
             </div>
             <div className="form-row">
@@ -1099,7 +1307,7 @@ const Interventions = () => {
               </div>
               <div className="form-group">
                 <label>Prochaine action</label>
-                <input type="text" value={formData.prochaine_action} onChange={(e) => handleChange('prochaine_action', e.target.value)} placeholder="Ex : retour avec la pièce commandée" />
+                {texte('prochaine_action', { multiline: false, placeholder: 'Ex : retour avec la pièce commandée' })}
               </div>
             </div>
           </section>
@@ -1107,7 +1315,7 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">9. Recommandations / travaux complémentaires</span>
             <div className="form-group">
-              <textarea rows={3} value={formData.recommandations} onChange={(e) => handleChange('recommandations', e.target.value)} placeholder="Recommandations, travaux à prévoir..." />
+              {texte('recommandations', { placeholder: 'Recommandations, travaux à prévoir...' })}
             </div>
           </section>
 
@@ -1115,7 +1323,193 @@ const Interventions = () => {
             <span className="form-section__eyebrow">10. Validation du client / utilisateur</span>
             <div className="form-group">
               <label>Observation du client</label>
-              <textarea rows={3} value={formData.obs_client} onChange={(e) => handleChange('obs_client', e.target.value)} />
+              {texte('obs_client')}
+            </div>
+          </section>
+            </>
+          )}
+
+          {formData.modele === 'recap' && (
+            <>
+          <section className="form-section">
+            <span className="form-section__eyebrow">En-tête de la fiche</span>
+            <div className="form-group">
+              <label>Proforma de référence</label>
+              <SearchableSelect
+                options={proformas.map((p) => ({
+                  value: String(p.id),
+                  label: `${p.numero} — ${p.client_nom || 'Sans client'} — ${p.objet || ''}`,
+                }))}
+                value={formData.proforma_id ? String(formData.proforma_id) : ''}
+                onChange={(val) => handleProformaSelect(val)}
+                placeholder="Choisir la proforma : client, objet et tableau se remplissent automatiquement"
+                noOptionsText="Aucune proforma"
+              />
+              {formData.proforma_numero && (
+                <small style={{ color: '#6b7280' }}>
+                  Référence imprimée : Proforma n° {formData.proforma_numero}
+                  {formData.proforma_date ? ` du ${new Date(formData.proforma_date).toLocaleDateString('fr-FR')}` : ''}
+                </small>
+              )}
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Client / Structure *</label>
+                <SearchableSelect
+                  options={sortedClients.map((client) => ({ value: client.nom, label: client.nom }))}
+                  value={formData.client_nom}
+                  onChange={(clientNom, option) => handleClientSelect(option?.label || clientNom)}
+                  placeholder="Rechercher un client"
+                  noOptionsText="Aucun client correspondant"
+                />
+              </div>
+              <div className="form-group">
+                <label>Date(s) d'intervention</label>
+                {texte('periode', { multiline: false, placeholder: 'Ex : entre janvier et octobre 2026 (vide = à remplir à la main)' })}
+              </div>
+            </div>
+            <div className="form-group">
+              <label>Objet</label>
+              {/* Même mémoire que l'objet des proformas, rapports, attestations… */}
+              <TexteSuggestions
+                liste="objet"
+                value={formData.objet}
+                onChange={(v) => handleChange('objet', v)}
+                extra={proformas.map((p) => p.objet)}
+              />
+            </div>
+          </section>
+
+          <section className="form-section">
+            <span className="form-section__eyebrow">1. Récapitulatif des prestations et contrôles</span>
+            <p style={{ color: '#6b7280', fontSize: 13, marginTop: 0 }}>
+              Une ligne par service / équipement. Le résultat et la validation sont facultatifs :
+              laissés vides, ils s'impriment en cases et lignes à remplir à la main.
+            </p>
+            {arr(formData.recap_lignes).map((l, index) => (
+              <div
+                key={index}
+                style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <strong style={{ color: '#1e3a8a' }}>Ligne {String(index + 1).padStart(2, '0')}</strong>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button type="button" className="btn-icon" title="Monter" disabled={index === 0} onClick={() => moveLigneRecap(index, -1)}>
+                      <ChevronUp size={15} />
+                    </button>
+                    <button type="button" className="btn-icon" title="Descendre" disabled={index === formData.recap_lignes.length - 1} onClick={() => moveLigneRecap(index, 1)}>
+                      <ChevronDown size={15} />
+                    </button>
+                    <button type="button" className="btn-icon btn-icon-danger" title="Retirer la ligne" onClick={() => removeLigneRecap(index)}>
+                      <X size={15} />
+                    </button>
+                  </div>
+                </div>
+                <div className="form-row" style={{ gridTemplateColumns: '1fr 2fr 1fr' }}>
+                  <div className="form-group">
+                    <label>Service(s) / équipement(s)</label>
+                    <input type="text" value={l.service} onChange={(e) => updateLigneRecap(index, 'service', e.target.value)} placeholder="Ex : Maison du Directeur – Wi-Fi" />
+                  </div>
+                  <div className="form-group">
+                    <label>Prestation(s) selon proforma</label>
+                    <TexteSuggestions
+                      liste="prestations"
+                      multiline
+                      rows={2}
+                      value={l.prestations}
+                      onChange={(v) => updateLigneRecap(index, 'prestations', v)}
+                      extra={textesExistants.prestations}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label>Contrôle(s)</label>
+                    <TexteSuggestions
+                      liste="controle"
+                      value={l.controle}
+                      onChange={(v) => updateLigneRecap(index, 'controle', v)}
+                      extra={textesExistants.controle}
+                      placeholder="Ex : Liaison et accès Wi-Fi"
+                    />
+                  </div>
+                </div>
+                <div className="form-row" style={{ gridTemplateColumns: '1.3fr 1fr 0.8fr', alignItems: 'end' }}>
+                  <div className="form-group">
+                    <label>Résultat</label>
+                    <div style={{ display: 'flex', gap: 16 }}>
+                      {[['ok', 'OK'], ['a_verifier', 'À vérifier']].map(([code, libelle]) => (
+                        <label key={code} style={checkboxRowStyle}>
+                          <input
+                            type="radio"
+                            checked={l.resultat === code}
+                            onChange={() => {}}
+                            onClick={() => updateLigneRecap(index, 'resultat', l.resultat === code ? '' : code)}
+                          />
+                          {libelle}
+                        </label>
+                      ))}
+                      {!l.resultat && <span style={{ color: '#9ca3af', fontSize: 13, alignSelf: 'center' }}>à cocher à la main</span>}
+                    </div>
+                  </div>
+                  <div className="form-group">
+                    <label>Validé par (nom et prénom(s))</label>
+                    <input type="text" value={l.valid_nom} onChange={(e) => updateLigneRecap(index, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
+                  </div>
+                  <div className="form-group">
+                    <label>Date de validation</label>
+                    <input type="date" value={l.valid_date} onChange={(e) => updateLigneRecap(index, 'valid_date', e.target.value)} />
+                  </div>
+                </div>
+              </div>
+            ))}
+            <button type="button" className="btn btn-secondary" onClick={addLigneRecap}>
+              <Plus size={16} />
+              Ajouter une ligne
+            </button>
+          </section>
+
+          <section className="form-section">
+            <span className="form-section__eyebrow">2. Observations et recommandations</span>
+            <div className="form-group">
+              {texte('recommandations', {
+                rows: 7,
+                placeholder: 'Une recommandation par ligne ; commencez la ligne par « • » ou « - » pour une puce.',
+              })}
+            </div>
+          </section>
+
+          <section className="form-section">
+            <span className="form-section__eyebrow">3.2. Validation technique globale</span>
+            <div className="form-group">
+              <label>Appréciation générale</label>
+              {renderRadioRow('appreciation', FIT_RECAP_APPRECIATION_OPTIONS)}
+            </div>
+            <div className="form-group">
+              <label>Observations éventuelles</label>
+              {texte('observations_globales', { rows: 2, placeholder: 'Vide = lignes à remplir à la main' })}
+            </div>
+          </section>
+
+          <section className="form-section">
+            <span className="form-section__eyebrow">4. Visa et signatures</span>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Pour {parametres.entreprise_nom || 'In-Tel Services'} — Nom</label>
+                <input type="text" value={formData.signataire_its_nom} onChange={(e) => handleChange('signataire_its_nom', e.target.value)} placeholder="Directeur / Responsable de l'intervention" />
+              </div>
+              <div className="form-group">
+                <label>Date</label>
+                <input type="date" value={formData.signataire_its_date} onChange={(e) => handleChange('signataire_its_date', e.target.value)} />
+              </div>
+            </div>
+            <div className="form-row">
+              <div className="form-group">
+                <label>Pour le client — Nom</label>
+                <input type="text" value={formData.signataire_client_nom} onChange={(e) => handleChange('signataire_client_nom', e.target.value)} placeholder="Responsable technique" />
+              </div>
+              <div className="form-group">
+                <label>Date</label>
+                <input type="date" value={formData.signataire_client_date} onChange={(e) => handleChange('signataire_client_date', e.target.value)} />
+              </div>
             </div>
           </section>
             </>

@@ -305,7 +305,9 @@ const drawTitle = (doc, title, y) => {
 };
 
 // --- Numéro + date (centré, aligné en 3 colonnes : label | : | valeur) ---
-const drawNumDate = (doc, { label, numero, date, centerX, rightX, y }) => {
+// `memeLigne` (mode compact) : la date est sur la ligne du N° (N° centré,
+// date à droite) pour gagner une ligne.
+const drawNumDate = (doc, { label, numero, date, centerX, rightX, y, memeLigne = false }) => {
   doc.setFontSize(12);
   doc.setFont('helvetica', 'bold');
 
@@ -336,9 +338,10 @@ const drawNumDate = (doc, { label, numero, date, centerX, rightX, y }) => {
   const dateValueW = doc.getTextWidth(`${date}`);
   const dateValueX = rightX - 12 - dateValueW;
   const dateLabelRightX = dateValueX - afterColon - colonW - colonGap + dateLabelW;
-  drawPair('Date', date, dateLabelRightX, y + 9);
+  const dateY = memeLigne ? y : y + 9;
+  drawPair('Date', date, dateLabelRightX, dateY);
 
-  return y + 9;
+  return dateY;
 };
 
 // --- Encadré Client (titre au-dessus + box label : valeur) ---
@@ -361,7 +364,7 @@ const drawClientBox = (doc, x, y, w, client, options = {}) => {
   }
 
   const boxY = y + 3;
-  const rowH = 7;
+  const rowH = options.rowH || 7;
   const boxH = rows.length * rowH + 4;
   doc.setDrawColor(...COLORS.line);
   doc.setFillColor(...COLORS.white);
@@ -369,7 +372,7 @@ const drawClientBox = (doc, x, y, w, client, options = {}) => {
   doc.roundedRect(x, boxY, w, boxH, 2, 2, 'S');
 
   doc.setFontSize(9.5);
-  let ry = boxY + 7;
+  let ry = boxY + rowH;
   rows.forEach(([label, value]) => {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...COLORS.navy);
@@ -470,7 +473,8 @@ const totalsHeight = (data, compact = false) => {
     if (data.remise > 0) n += 1;
   }
   if (parseFloat(data.tva) > 0) n += 2; // TOTAL HT + TVA
-  return 5 + n * lineH + 10; // offset initial + lignes + barre finale
+  // offset initial + lignes + bas de la barre finale (drawTotals renvoie ry + 5)
+  return 5 + n * lineH + 5;
 };
 
 // --- Encadré "somme en lettres" (à gauche) ---
@@ -683,8 +687,9 @@ const drawNumDateRight = (doc, { label = 'N°', numero, date, rightX, y }) => {
 };
 
 // --- Encadré "Conditions de paiement" (bas de la facture) ---
-const drawConditionsBox = (doc, x, y, w) => {
-  const h = 24;
+const drawConditionsBox = (doc, x, y, w, compact = false) => {
+  const h = compact ? 19 : 24;
+  const pas = compact ? 5.2 : 6.5;
   doc.setDrawColor(...COLORS.line);
   doc.setLineWidth(0.5);
   doc.roundedRect(x, y, w, h, 2, 2, 'S');
@@ -692,13 +697,13 @@ const drawConditionsBox = (doc, x, y, w) => {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(...COLORS.navy);
-  doc.text('CONDITIONS DE PAIEMENT', x + 5, y + 7);
+  doc.text('CONDITIONS DE PAIEMENT', x + 5, y + (compact ? 6 : 7));
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...COLORS.ink);
-  doc.text('Paiement comptant ou par virement bancaire.', x + 5, y + 14);
-  doc.text('Échéance :  ____ / ____ / ________', x + 5, y + 20);
+  doc.text('Paiement comptant ou par virement bancaire.', x + 5, y + (compact ? 6 : 7) + pas);
+  doc.text('Échéance :  ____ / ____ / ________', x + 5, y + (compact ? 6 : 7) + pas * 2);
   return y + h;
 };
 
@@ -912,18 +917,19 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
   const { contentLeft, rightX, headerBottom } = await drawHeader(doc, parametres);
 
   // Titre
-  let yPos = drawTitle(doc, options.titre || 'FACTURE PROFORMA', headerBottom + (compact ? 7 : 11));
+  // Le titre garde son écart sous le filet d'en-tête, même en compact
+  let yPos = drawTitle(doc, options.titre || 'FACTURE PROFORMA', headerBottom + (compact ? 10 : 11));
 
-  // N° (centré sous le titre) / Date (décalée à droite)
+  // N° (centré sous le titre) / Date (décalée à droite ; même ligne en compact)
   const dateStr = new Date(proforma.date).toLocaleDateString('fr-FR');
-  drawNumDate(doc, { label: 'N°', numero: proforma.numero, date: dateStr, centerX: pageWidth / 2, rightX, y: yPos + 6 });
+  drawNumDate(doc, { label: 'N°', numero: proforma.numero, date: dateStr, centerX: pageWidth / 2, rightX, y: yPos + 6, memeLigne: compact });
 
   // Client (gauche) + Objet (droite)
-  const blockY = yPos + (compact ? 19 : 24);
+  const blockY = yPos + (compact ? 14 : 24);
   const clientW = 92;
   const objetX = contentLeft + clientW + 8;
   const objetW = rightX - objetX;
-  const clientBottom = drawClientBox(doc, contentLeft, blockY, clientW, proforma);
+  const clientBottom = drawClientBox(doc, contentLeft, blockY, clientW, proforma, { rowH: compact ? 5.6 : 7 });
   const objetBottom = drawObjetBox(doc, objetX, blockY, objetW, proforma.objet, 0);
 
   yPos = Math.max(clientBottom, objetBottom) + (compact ? 5 : 8);
@@ -933,7 +939,7 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
     proforma.lignes,
     6,
     (l, n) => [
-      n, richDesignationCell(doc, l, 84, compact ? 1.6 : 2.2), l.unite, l.quantite,
+      n, richDesignationCell(doc, l, 84, compact ? 1.4 : 2.2), l.unite, l.quantite,
       formatNumber(l.prix_unitaire), formatNumber(l.montant)
     ],
     (l) => parseFloat(l.montant) || 0
@@ -958,7 +964,7 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
       fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold',
       fontSize: 8.5, halign: 'center', valign: 'middle', cellPadding: compact ? 1.8 : 2.5
     },
-    bodyStyles: { fontSize: 9, cellPadding: compact ? 1.6 : 2.2, textColor: COLORS.ink, valign: 'middle' },
+    bodyStyles: { fontSize: 9, cellPadding: compact ? 1.4 : 2.2, textColor: COLORS.ink, valign: 'middle' },
     footStyles: {
       fillColor: COLORS.boxBg, textColor: COLORS.navy, fontStyle: 'bold', fontSize: 9.5
     },
@@ -988,7 +994,7 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
 
   // Le bloc bas est indivisible ; hauteurs exactes (signature : nom à +20,
   // cachet éventuel jusqu'à +25) pour ne basculer que si ça ne tient vraiment pas.
-  const SIG_GAP = compact ? 5 : 8;
+  const SIG_GAP = compact ? 3 : 8;
   const sigH = options.withCachet === true ? (compact ? 21 : 25) : (compact ? 17 : 21);
   const blocH = Math.max(wordsH, totalsHeight(proforma, compact) + SIG_GAP + sigH);
   if (yPos + blocH > footerTop - 1) {
@@ -997,7 +1003,7 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
     doc.addPage();
     drawPageFrame(doc);
     drawFooter(doc, parametres);
-    yPos = 30;
+    yPos = 22;
   }
 
   drawAmountInWords(doc, contentLeft, yPos, wordsW, wordsH,
@@ -1060,16 +1066,17 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
   const { contentLeft, rightX, headerBottom } = await drawHeader(doc, parametres, { vignette: true });
 
   // Titre
-  let yPos = drawTitle(doc, options.titre || 'FACTURE', headerBottom + (compact ? 7 : 11));
+  // Le titre garde son écart sous le filet d'en-tête, même en compact
+  let yPos = drawTitle(doc, options.titre || 'FACTURE', headerBottom + (compact ? 10 : 11));
 
-  // N° (centré sous le titre) / Date (décalée à droite) — même disposition que la proforma
+  // N° (centré sous le titre) / Date (décalée à droite ; même ligne en compact)
   const dateStr = formatDateLong(facture.date);
-  drawNumDate(doc, { label: 'N°', numero: facture.numero, date: dateStr, centerX: pageWidth / 2, rightX, y: yPos + 6 });
+  drawNumDate(doc, { label: 'N°', numero: facture.numero, date: dateStr, centerX: pageWidth / 2, rightX, y: yPos + 6, memeLigne: compact });
 
   // Client (gauche)
-  const blockY = yPos + (compact ? 19 : 24);
+  const blockY = yPos + (compact ? 14 : 24);
   const clientW = 92;
-  const clientBottom = drawClientBox(doc, contentLeft, blockY, clientW, facture);
+  const clientBottom = drawClientBox(doc, contentLeft, blockY, clientW, facture, { rowH: compact ? 5.6 : 7 });
 
   // Objet en ligne, sous l'encadré client
   let objetY = clientBottom + (compact ? 5 : 7);
@@ -1090,7 +1097,7 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
     facture.lignes,
     6,
     (l, n) => [
-      n, richDesignationCell(doc, l, 84, compact ? 1.6 : 2.2), l.unite, l.quantite,
+      n, richDesignationCell(doc, l, 84, compact ? 1.4 : 2.2), l.unite, l.quantite,
       formatNumber(l.prix_unitaire), formatNumber(l.montant)
     ],
     (l) => parseFloat(l.montant) || 0
@@ -1115,7 +1122,7 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
       fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold',
       fontSize: 8.5, halign: 'center', valign: 'middle', cellPadding: compact ? 1.8 : 2.5
     },
-    bodyStyles: { fontSize: 9, cellPadding: compact ? 1.6 : 2.2, textColor: COLORS.ink, valign: 'middle' },
+    bodyStyles: { fontSize: 9, cellPadding: compact ? 1.4 : 2.2, textColor: COLORS.ink, valign: 'middle' },
     footStyles: {
       fillColor: COLORS.boxBg, textColor: COLORS.navy, fontStyle: 'bold', fontSize: 9.5
     },
@@ -1141,13 +1148,13 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
   const totalsW = 86;
   const totalsX = rightX - totalsW;
   const wordsW = totalsX - contentLeft - 8;
-  const wordsH = 32;
+  const wordsH = compact ? 27 : 32;
   const footerTop = pageHeight - 24;
 
   // Le bloc bas est indivisible ; hauteurs exactes des deux colonnes
   const condGap = compact ? 4 : 6;
-  const condH = 22;
-  const SIG_GAP = compact ? 5 : 8;
+  const condH = compact ? 19 : 24;
+  const SIG_GAP = compact ? 3 : 8;
   const sigH = compact ? 17 : 21;
   const blocBasH = Math.max(wordsH + condGap + condH, totalsHeight(facture, compact) + SIG_GAP + sigH);
   if (yPos + blocBasH > footerTop - 1) {
@@ -1156,7 +1163,7 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
     doc.addPage();
     drawPageFrame(doc);
     drawFooter(doc, parametres);
-    yPos = 30;
+    yPos = 22;
   }
 
   drawAmountInWords(doc, contentLeft, yPos, wordsW, wordsH,
@@ -1174,7 +1181,7 @@ const renderFacturePDF = async (facture, parametres, compact, options = {}) => {
 
   // Conditions de paiement (gauche, sous la somme en lettres)
   if (!options.sansConditions) {
-    drawConditionsBox(doc, contentLeft, yPos + wordsH + condGap, wordsW);
+    drawConditionsBox(doc, contentLeft, yPos + wordsH + condGap, wordsW, compact);
   }
 
   // Signature centrée sous les totaux (colonne de droite, indépendante du bloc gauche)
@@ -1786,6 +1793,7 @@ export const generateAttestationPDF = async (attestation, parametres = {}) => {
       }
     }
   }
+  yPos += 4; // même respiration qu'après l'introduction
 
   // Titre + début du paragraphe de conformité restés solidaires
   if (yPos + 22 > bottomLimit) {
@@ -1906,7 +1914,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   const contentLeft = MARGIN;
   const rightX = pageWidth - MARGIN;
   const contentW = rightX - contentLeft;
-  const bottomLimit = pageHeight - 28;
+  const bottomLimit = pageHeight - 26; // 2 mm au-dessus du filet du pied de page
 
   drawPageFrame(doc);
   const header = await drawHeader(doc, parametres);
@@ -2080,7 +2088,9 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
     };
     let first = true;
     do {
-      y = ensureSpace(y, headH + lineH * 2 + 6);
+      // Place pour le titre + les 2 premières lignes (ou la seule ligne) :
+      // le reste du texte continue en page suivante
+      y = ensureSpace(y, headH + Math.min(Math.max(text ? lines.length : minLines, 1), 2) * lineH + 4);
       const avail = Math.max(1, Math.floor((bottomLimit - y - headH - 4) / lineH));
       const chunk = lines.slice(0, avail);
       const nb = text ? chunk.length : minLines;
@@ -2142,7 +2152,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
     { t: 'f', label: 'N° série / Inventaire :', value: fiche.num_serie || '', w: 55 },
   ]);
   flowRow([
-    { t: 'f', label: 'Accessoires reçus :', value: fiche.accessoires || '', w: 62 },
+    { t: 'f', label: 'Accessoire(s) reçu(s) :', value: fiche.accessoires || '', w: 62 },
     { t: 'b', text: 'État réception :' },
     ...FIT_V11_ETAT_RECEPTION_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.etat_reception === l })),
   ]);
@@ -2163,7 +2173,9 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   const qteW = contentW * 0.11;
   const etatW = contentW * 0.17;
   const refW = contentW - desW - qteW - etatW;
-  y = ensureSpace(y, 10 + 7 + 3 * tRowH);
+  // Titre + en-tête + au moins une ligne ensemble ; les lignes suivantes
+  // peuvent continuer sur la page suivante (en-tête répété)
+  y = ensureSpace(y, 10 + 6.6 + tRowH);
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '5. PIÈCES / CONSOMMABLES / MATÉRIEL UTILISÉS OU REMPLACÉS');
   y -= 2;
   const drawPiecesHead = () => {
@@ -2222,7 +2234,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   // === 7. DONNÉES, SAUVEGARDE ET SÉCURITÉ ===
   const dDonnees = Array.isArray(fiche.donnees) ? fiche.donnees : [];
   const dSecurite = Array.isArray(fiche.securite) ? fiche.securite : [];
-  y = ensureSpace(y, 42);
+  y = ensureSpace(y, 20); // titre + première ligne (chaque ligne vérifie sa place)
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '7. DONNÉES, SAUVEGARDE ET SÉCURITÉ');
   flowRow([
     { t: 'b', text: 'Sauvegarde avant intervention :' },
@@ -2241,11 +2253,11 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   drawTextBox('Observation sur les données / la sécurité', fiche.data_obs, 2);
 
   // === 8. ÉTAT FINAL DE L'INTERVENTION ===
-  y = ensureSpace(y, 38);
+  y = ensureSpace(y, 20);
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, "8. ÉTAT FINAL DE L'INTERVENTION");
   flowRow(FIT_V11_ETAT_FINAL_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.statut_final === l })));
   flowRow([
-    { t: 'b', text: 'Équipement :' },
+    { t: 'b', text: 'Équipement(s) :' },
     ...FIT_V11_EQUIP_FINAL_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.equip_final === l })),
   ]);
   const finDate = fiche.fin ? new Date(fiche.fin) : null;
@@ -2273,7 +2285,7 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   drawTextBox('Observation du client', fiche.obs_client, 2);
 
   // === 11. SIGNATURES (bloc solidaire, 3 colonnes comme le modèle) ===
-  y = ensureSpace(y, 56);
+  y = ensureSpace(y, 10 + 36 + 1);
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '11. SIGNATURES');
   const signH = 36;
   const signW = contentW / 3;
@@ -2322,6 +2334,314 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
   );
   doc.text(noteLines, contentLeft, y);
 
+
+  // Numérotation des pages
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...COLORS.grey);
+    doc.text(`Page ${p} / ${totalPages}`, pageWidth / 2, pageHeight - 8, { align: 'center' });
+  }
+
+  return doc;
+};
+
+// ===== FICHE D'INTERVENTION RÉCAPITULATIVE (liée à une proforma) =====
+// Chaque champ est facultatif : une valeur saisie est imprimée, un champ vide
+// laisse une case ou des pointillés à remplir à la main.
+
+export const FIT_RECAP_APPRECIATION_OPTIONS = ['Très satisfaisante', 'Satisfaisante', 'Non satisfaisante'];
+
+export const FIT_RECAP_RECOMMANDATIONS_DEFAUT = [
+  'Afin de garantir la durabilité des équipements et la sécurité des données, In-Tel Services recommande :',
+  '• Maintenance préventive au moins une fois par trimestre et maintenance curative en cas de besoin.',
+  '• Installation d’un antivirus professionnel régulièrement mis à jour sur chaque poste informatique.',
+  '• Installation d’un onduleur adapté à chaque poste afin de prévenir la détérioration des disques durs et de limiter les risques de perte de données liés aux perturbations électriques.',
+  '• Sauvegarde régulière et sécurisée des données professionnelles.',
+  '• Mise à jour périodique des systèmes d’exploitation et des logiciels.',
+].join('\n');
+
+const dateFr = (value) => {
+  const s = String(value || '').trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+};
+
+export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
+  const doc = new jsPDF();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const contentLeft = MARGIN;
+  const rightX = pageWidth - MARGIN;
+  const contentW = rightX - contentLeft;
+  const bottomLimit = pageHeight - 26; // 2 mm au-dessus du filet du pied de page
+  const pointilles = (n) => '.'.repeat(n);
+  // Ligne de pointillés sur toute la largeur utile (police courante)
+  const lignePointillee = (yy) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.grey);
+    doc.text(pointilles(Math.floor(contentW / doc.getTextWidth('.'))), contentLeft, yy);
+  };
+
+  drawPageFrame(doc);
+  const header = await drawHeader(doc, parametres);
+  drawFooter(doc, parametres);
+
+  const newPage = () => {
+    doc.addPage();
+    drawPageFrame(doc);
+    drawFooter(doc, parametres);
+    return MARGIN + 8;
+  };
+  const ensureSpace = (yy, needed) => (yy + needed > bottomLimit ? newPage() : yy);
+  const tableDefaults = {
+    theme: 'grid',
+    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, valign: 'middle', cellPadding: 2.2 },
+    bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top' },
+    styles: { lineColor: COLORS.ink, lineWidth: 0.2 },
+    margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 28 },
+    didDrawPage: (data) => {
+      if (data.pageNumber > 1) { drawPageFrame(doc); drawFooter(doc, parametres); }
+    },
+  };
+
+  // Paragraphe gras/normal : [{ text, bold }] avec retour à la ligne
+  const paragraphe = (yy, segments, size = 9.2) => {
+    let x = contentLeft;
+    doc.setFontSize(size);
+    segments.forEach(({ text, bold, grey }) => {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setTextColor(...(grey ? COLORS.grey : COLORS.ink));
+      text.split(/(\s+)/).forEach((mot) => {
+        if (!mot) return;
+        const w = doc.getTextWidth(mot);
+        if (x + w > rightX && x > contentLeft && mot.trim()) { x = contentLeft; yy += 4.8; }
+        if (x === contentLeft && !mot.trim()) return;
+        doc.text(mot, x, yy);
+        x += w;
+      });
+    });
+    return yy + 6;
+  };
+  const valeur = (v, n = 30) => {
+    const s = String(v || '').trim();
+    return s ? { text: s, bold: true } : { text: pointilles(n), grey: true };
+  };
+
+  // --- Titre ---
+  let y = header.headerBottom + 10;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...COLORS.navy);
+  doc.text('FICHE D’INTERVENTION TECHNIQUE', pageWidth / 2, y, { align: 'center' });
+  y += 8;
+
+  // --- En-tête de la fiche ---
+  const proformaRef = fiche.proforma_numero
+    ? `Proforma n° ${fiche.proforma_numero}${fiche.proforma_date ? ` du ${dateFr(fiche.proforma_date)}` : ''}`
+    : '';
+  y = paragraphe(y, [
+    { text: 'Client : ', bold: true }, valeur(fiche.client_nom, 30),
+    { text: '   |   Référence : ', bold: true }, valeur(proformaRef, 40),
+  ]);
+  y = paragraphe(y, [
+    { text: 'Date(s) d’intervention : ' }, valeur(fiche.periode, 30),
+    { text: '    Technicien(s) : ' }, valeur(fiche.intervenant, 30),
+  ]);
+  y = paragraphe(y, [{ text: 'Objet : ', bold: true }, valeur(fiche.objet, 80)]);
+  y += 3;
+
+  // --- 1. Récapitulatif des prestations et contrôles ---
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '1. Récapitulatif des prestations et contrôles');
+  const lignes = (Array.isArray(fiche.recap_lignes) ? fiche.recap_lignes : [])
+    .filter((l) => l && ['service', 'prestations', 'controle'].some((k) => String(l[k] || '').trim()));
+  const lignesTableau = lignes.length ? lignes : Array.from({ length: 5 }, () => ({}));
+  const colCtrl = 48;
+  doc.autoTable({
+    ...tableDefaults,
+    startY: y - 2,
+    head: [['Service(s) / équipement(s)', 'Prestation(s) selon proforma', 'Contrôle(s) / résultat']],
+    // La dernière ligne de la 3e colonne est réservée aux cases OK / À vérifier
+    body: lignesTableau.map((l) => [
+      String(l.service || '').trim(),
+      String(l.prestations || '').trim(),
+      `${String(l.controle || '').trim()}\n `,
+    ]),
+    columnStyles: {
+      0: { cellWidth: 44, fontStyle: 'bold' },
+      1: { cellWidth: contentW - 44 - colCtrl },
+      2: { cellWidth: colCtrl },
+    },
+    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: lignes.length ? 0 : 12 },
+    didDrawCell: (data) => {
+      if (data.section !== 'body' || data.column.index !== 2) return;
+      const ligne = lignesTableau[data.row.index] || {};
+      const by = data.cell.y + data.cell.height - 2.6;
+      const x = data.cell.x + 2;
+      drawFitCheckboxV11(doc, x, by, ligne.resultat === 'ok');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.4);
+      doc.setTextColor(...COLORS.ink);
+      doc.text('OK', x + 4.2, by);
+      const x2 = x + 13;
+      drawFitCheckboxV11(doc, x2, by, ligne.resultat === 'a_verifier');
+      doc.text('À vérifier', x2 + 4.2, by);
+    },
+  });
+  y = doc.lastAutoTable.finalY + 8;
+
+  // --- 2. Observations et recommandations ---
+  y = ensureSpace(y, 30);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '2. Observations et recommandations');
+  const reco = String(fiche.recommandations || '').trim();
+  doc.setFontSize(9.4);
+  if (reco) {
+    reco.split(/\n/).map((l) => l.trim()).filter(Boolean).forEach((ligne) => {
+      const puce = /^[•\-*]\s*/.test(ligne);
+      const texte = ligne.replace(/^[•\-*]\s*/, '');
+      const indent = puce ? 4 : 0;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...COLORS.ink);
+      const lignesTxt = doc.splitTextToSize(texte, contentW - indent);
+      lignesTxt.forEach((t, i) => {
+        y = ensureSpace(y, 5);
+        if (puce && i === 0) doc.text('•', contentLeft, y);
+        doc.text(t, contentLeft + indent, y);
+        y += 4.9;
+      });
+    });
+  } else {
+    doc.setTextColor(...COLORS.grey);
+    for (let i = 0; i < 3; i++) {
+      lignePointillee(y);
+      y += 6;
+    }
+  }
+  y += 5;
+
+  // --- 3.1. Validation par les responsables des services ---
+  const services = lignes.filter((l) => String(l.service || '').trim());
+  const lignesValidation = services.length ? services : Array.from({ length: 5 }, () => ({}));
+  y = ensureSpace(y, 30 + Math.min(lignesValidation.length, 3) * 11);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '3.1. Validation par les responsables des services / utilisateurs');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLORS.ink);
+  const intro31 = doc.splitTextToSize(
+    'Chaque responsable ou utilisateur confirme, par sa signature, la réalisation des prestations concernant son service et le bon fonctionnement des équipements après intervention.',
+    contentW
+  );
+  doc.text(intro31, contentLeft, y + 1.5);
+  y += intro31.length * 4.4 + 3.5;
+  doc.autoTable({
+    ...tableDefaults,
+    startY: y,
+    head: [['N°', 'Service(s) concerné(s)', 'Nom et prénom(s)', 'Date', 'Visa / Signature']],
+    body: lignesValidation.map((l, i) => [
+      String(i + 1).padStart(2, '0'),
+      String(l.service || '').trim(),
+      String(l.valid_nom || '').trim(),
+      dateFr(l.valid_date),
+      '',
+    ]),
+    headStyles: { ...tableDefaults.headStyles, halign: 'center' },
+    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: 11, valign: 'middle', fontSize: 8.4 },
+    columnStyles: {
+      0: { cellWidth: 14 },
+      1: { cellWidth: 46 },
+      2: { cellWidth: contentW - 14 - 46 - 26 - 32 },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 32 },
+    },
+  });
+  y = doc.lastAutoTable.finalY + 8;
+
+  // --- 3.2. Validation technique globale ---
+  y = ensureSpace(y, 42);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, `3.2. Validation technique globale${fiche.client_nom ? ` – ${fiche.client_nom}` : ''}`);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLORS.ink);
+  const intro32 = doc.splitTextToSize(
+    'Après vérification des prestations et validation par les services concernés, le responsable technique confirme la conformité des interventions et le bon fonctionnement des équipements réparés.',
+    contentW
+  );
+  doc.text(intro32, contentLeft, y + 1.5);
+  y += intro32.length * 4.4 + 5;
+  doc.text('Appréciation générale :', contentLeft, y);
+  let ax = contentLeft + doc.getTextWidth('Appréciation générale :') + 3;
+  FIT_RECAP_APPRECIATION_OPTIONS.forEach((option) => {
+    drawFitCheckboxV11(doc, ax, y, fiche.appreciation === option);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.ink);
+    doc.text(option, ax + 4.4, y);
+    ax += 4.4 + doc.getTextWidth(option) + 6;
+  });
+  y += 7;
+  doc.text('Observations éventuelles :', contentLeft, y);
+  y += 5.5;
+  const obs = String(fiche.observations_globales || '').trim();
+  if (obs) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(...COLORS.navySoft);
+    doc.splitTextToSize(obs, contentW).forEach((t) => {
+      y = ensureSpace(y, 5);
+      doc.text(t, contentLeft, y);
+      y += 4.8;
+    });
+  } else {
+    doc.setTextColor(...COLORS.grey);
+    for (let i = 0; i < 2; i++) {
+      lignePointillee(y);
+      y += 6;
+    }
+  }
+  y += 5;
+
+  // --- 4. Visa et signatures ---
+  const signH = 46;
+  y = ensureSpace(y, signH + 12);
+  y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '4. VISA ET SIGNATURES');
+  const blocs = [
+    { titre: `Pour ${parametres.entreprise_nom || 'In-Tel Services'}`, role: 'Directeur / Responsable de l’intervention', nom: fiche.signataire_its_nom, date: fiche.signataire_its_date },
+    { titre: `Pour ${fiche.client_nom || 'le client'}`, role: 'Responsable technique', nom: fiche.signataire_client_nom, date: fiche.signataire_client_date },
+  ];
+  const blocW = contentW / 2;
+  doc.setDrawColor(...COLORS.ink);
+  doc.setLineWidth(0.3);
+  doc.rect(contentLeft, y, contentW, signH, 'S');
+  doc.line(contentLeft + blocW, y, contentLeft + blocW, y + signH);
+  blocs.forEach((b, i) => {
+    const x = contentLeft + i * blocW;
+    const cx = x + blocW / 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.setTextColor(...COLORS.ink);
+    doc.text(doc.splitTextToSize(b.titre, blocW - 6)[0], cx, y + 5, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.text(b.role, cx, y + 10, { align: 'center' });
+    doc.setFontSize(8.6);
+    [['Nom : ', b.nom], ['Date : ', dateFr(b.date)]].forEach(([label, v], k) => {
+      const ly = y + 16 + k * 6;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...COLORS.ink);
+      doc.text(label, x + 3, ly);
+      const lw = doc.getTextWidth(label);
+      if (String(v || '').trim()) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(...COLORS.navySoft);
+        doc.text(doc.splitTextToSize(String(v), blocW - lw - 8)[0], x + 3 + lw, ly);
+      } else {
+        doc.setTextColor(...COLORS.grey);
+        doc.text(pointilles(55), x + 3 + lw, ly);
+      }
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...COLORS.ink);
+    doc.text('Signature et cachet :', x + 3, y + 28);
+  });
 
   // Numérotation des pages
   const totalPages = doc.internal.getNumberOfPages();
@@ -2406,7 +2726,7 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
   const contentLeft = MARGIN;
   const rightX = pageWidth - MARGIN;
   const contentW = rightX - contentLeft;
-  const bottomLimit = pageHeight - 28;
+  const bottomLimit = pageHeight - 26; // 2 mm au-dessus du filet du pied de page
 
   drawPageFrame(doc);
   const header = await drawHeader(doc, parametres);
@@ -2568,7 +2888,9 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
     };
     let first = true;
     do {
-      y = ensureSpace(y, headH + lineH * 2 + 6);
+      // Place pour le titre + les 2 premières lignes (ou la seule ligne) :
+      // le reste du texte continue en page suivante
+      y = ensureSpace(y, headH + Math.min(Math.max(text ? lines.length : minLines, 1), 2) * lineH + 4);
       const avail = Math.max(1, Math.floor((bottomLimit - y - headH - 4) / lineH));
       const chunk = lines.slice(0, avail);
       const nb = text ? chunk.length : minLines;
@@ -2626,20 +2948,20 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
   ]);
   y += 4;
 
-  // === 2. ÉQUIPEMENT CONCERNÉ ===
+  // === 2. ÉQUIPEMENT(S) CONCERNÉ(S) ===
   const dCategorie = Array.isArray(fiche.categorie) ? fiche.categorie : [];
   const dEquip = Array.isArray(fiche.equipements) ? fiche.equipements : [];
   // Les choix personnalisés (ajoutés à la volée) s'affichent aussi, même hors liste fixe
   const categorieAffichees = Array.from(new Set([...FIT_CATEGORIE_OPTIONS, ...dCategorie]));
   const equipementsAffiches = Array.from(new Set([...FIT_EQUIPEMENT_OPTIONS, ...dEquip]));
   y = ensureSpace(y, 40);
-  y = drawFitSectionBar(doc, contentLeft, contentW, y, '2. ÉQUIPEMENT CONCERNÉ');
+  y = drawFitSectionBar(doc, contentLeft, contentW, y, '2. ÉQUIPEMENT(S) CONCERNÉ(S)');
   flowRow([
-    { t: 'b', text: 'Catégorie :' },
+    { t: 'b', text: 'Catégorie(s) :' },
     ...categorieAffichees.map((l) => ({ t: 'ck', label: l, on: dCategorie.includes(l) })),
   ]);
   flowRow([
-    { t: 'b', text: 'Équipement :' },
+    { t: 'b', text: 'Équipement(s) :' },
     ...equipementsAffiches.map((l) => ({ t: 'ck', label: l, on: dEquip.includes(l) })),
   ]);
   flowRow([
@@ -2660,15 +2982,15 @@ export const generateInterventionPDF = async (fiche, parametres = {}) => {
   y += 2.5;
   drawTextBox('Détails', fiche.travaux_realises, 3);
 
-  // === 6. PIÈCES / MATÉRIEL UTILISÉ ===
-  drawTextBox('6. PIÈCES / MATÉRIEL UTILISÉ', fiche.materiels, 2);
+  // === 6. PIÈCE(S) / MATÉRIEL UTILISÉ(S) ===
+  drawTextBox('6. PIÈCE(S) / MATÉRIEL UTILISÉ(S)', fiche.materiels, 2);
 
   // === 7. RÉSULTAT DE L'INTERVENTION ===
   y = ensureSpace(y, 26);
   y = drawFitSectionBar(doc, contentLeft, contentW, y, "7. RÉSULTAT DE L'INTERVENTION");
   flowRow(FIT_RESULTAT_OPTIONS.map((l) => ({ t: 'ck', label: l, on: fiche.statut_final === l })));
   y += 2.5;
-  drawTextBox('Recommandation / Observation', fiche.recommandations, 3);
+  drawTextBox('Recommandation(s) / Observation(s)', fiche.recommandations, 3);
 
   // === 8. VALIDATION (signatures) ===
   y = ensureSpace(y, 50);
@@ -3000,16 +3322,20 @@ export const generateLettreSoumissionPDF = async (ao, parametres = {}) => {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(...COLORS.navy);
-  doc.text('À', rightX - 60, yPos);
+  // Bloc destinataire : départ et largeur de coupure identiques (le texte
+  // ne dépasse plus la marge droite)
+  const destW = 80;
+  const destX = rightX - destW;
+  doc.text('À', destX, yPos);
   yPos += 6;
   const autorite = ao.autorite || ao.client_nom || '';
-  const autoriteLines = doc.splitTextToSize(autorite, 70);
-  doc.text(autoriteLines, rightX - 60, yPos);
+  const autoriteLines = doc.splitTextToSize(autorite, destW);
+  doc.text(autoriteLines, destX, yPos);
   yPos += autoriteLines.length * 5.5;
   if (ao.autorite_adresse) {
     doc.setFont('helvetica', 'normal');
-    const adresseLines = doc.splitTextToSize(ao.autorite_adresse, 70);
-    doc.text(adresseLines, rightX - 60, yPos);
+    const adresseLines = doc.splitTextToSize(ao.autorite_adresse, destW);
+    doc.text(adresseLines, destX, yPos);
     yPos += adresseLines.length * 5.5;
   }
   yPos += 8;

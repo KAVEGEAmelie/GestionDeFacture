@@ -1,0 +1,91 @@
+.texte-suggestions {
+  position: relative;
+  width: 100%;
+}
+
+.texte-suggestions > textarea,
+.texte-suggestions > input {
+  width: 100%;
+}
+
+/* Description de ligne dans les tableaux de documents (facture, proforma) */
+.texte-suggestions > .ligne-description-saisie {
+  font-size: 0.8rem;
+  resize: vertical;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 0.4rem 0.6rem;
+  color: inherit;
+  background: #fff;
+}
+
+/* Grande fenêtre de description de ligne (proformas) */
+.texte-suggestions > .description-editeur-saisie {
+  font-size: 0.9rem;
+  line-height: 1.6;
+  resize: vertical;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+}
+
+.texte-suggestions__liste {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.15);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.texte-suggestions__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #1f2937;
+}
+
+.texte-suggestions__item.is-actif {
+  background: #e0e7ff;
+}
+
+.texte-suggestions__texte {
+  flex: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.texte-suggestions__oublier {
+  flex: none;
+  display: inline-flex;
+  border: none;
+  background: none;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 4px;
+  visibility: hidden;
+}
+
+.texte-suggestions__item.is-actif .texte-suggestions__oublier {
+  visibility: visible;
+}
+
+.texte-suggestions__oublier:hover {
+  color: #b91c1c;
+  background: #fee2e2;
+}

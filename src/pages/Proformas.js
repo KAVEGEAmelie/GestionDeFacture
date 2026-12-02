@@ -12,6 +12,7 @@ import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import useBulkSelection, { bulkDelete } from '../hooks/useBulkSelection';
 import useObjetSuggestions from '../hooks/useObjetSuggestions';
+import TexteSuggestions, { memoriserTextes } from '../components/Inputs/TexteSuggestions';
 import SearchableSelect from '../components/Inputs/SearchableSelect';
 import './Clients.css';
 import './Proformas.css';
@@ -378,6 +379,7 @@ const Proformas = () => {
         toast.success('Proforma créée avec succès !');
       }
       rememberObjet(formData.objet);
+      memoriserTextes('ligne_description', formData.lignes.map((l) => l.description));
 
       loadData();
       closeModal();
@@ -1078,9 +1080,11 @@ const Proformas = () => {
                     ) : (
                       <>
                         <label>Description détaillée (optionnel)</label>
-                        <textarea
+                        <TexteSuggestions
+                          liste="ligne_description"
+                          multiline
                           value={ligneFormData.description}
-                          onChange={(e) => handleLigneFormChange('description', e.target.value)}
+                          onChange={(v) => handleLigneFormChange('description', v)}
                           rows={4}
                           autoFocus
                           placeholder={"Caractéristiques, contenu de la prestation… Chaque retour à la ligne sera respecté sur le PDF.\nEx :\nHPE ProLiant ML350 Gen11\nIntel Xeon-Gold 5515+ 3.2GHz 8-core\nDéploiement et migration des anciennes données"}
@@ -1492,13 +1496,15 @@ const Proformas = () => {
             <p style={{ margin: '0 0 0.5rem', fontSize: '0.85rem', color: '#64748b' }}>
               {formData.lignes[descEditor.index]?.designation || 'Ligne sans désignation'}
             </p>
-            <textarea
+            <TexteSuggestions
+              liste="ligne_description"
+              multiline
               value={descEditor.value}
-              onChange={(e) => setDescEditor((p) => ({ ...p, value: e.target.value }))}
+              onChange={(v) => setDescEditor((p) => ({ ...p, value: v }))}
               placeholder={"Détails affichés sous la désignation sur le PDF.\nUne ligne par caractéristique, commencez par un tiret :\n-Processeur Intel Xeon 8 cœurs\n-32 Go de mémoire ECC"}
               rows={14}
               autoFocus
-              style={{ width: '100%', fontSize: '0.9rem', lineHeight: 1.6, resize: 'vertical', border: '1px solid #e5e7eb', borderRadius: 8, padding: '0.75rem 0.9rem' }}
+              className="description-editeur-saisie"
             />
             <div className="form-actions">
               <button type="button" className="btn btn-secondary" onClick={() => setDescEditor(null)}>

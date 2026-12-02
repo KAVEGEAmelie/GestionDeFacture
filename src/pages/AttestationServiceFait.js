@@ -10,6 +10,7 @@ import { useConfirm } from '../components/ConfirmDialog/ConfirmProvider';
 import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import useObjetSuggestions from '../hooks/useObjetSuggestions';
+import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
 import SearchableSelect from '../components/Inputs/SearchableSelect';
 import './Clients.css';
 import './Proformas.css';
@@ -142,6 +143,13 @@ const AttestationServiceFait = () => {
 
   const objetsExistants = useMemo(() => attestations.map((a) => a.objet), [attestations]);
   const [objetSuggestions, rememberObjet] = useObjetSuggestions(objetsExistants);
+
+  // Textes déjà écrits dans les attestations existantes (suggestions par champ)
+  const textesExistants = useMemo(() => ({
+    intro: attestations.map((a) => a.intro),
+    travaux: attestations.map((a) => (Array.isArray(a.travaux) ? a.travaux.join('\n') : a.travaux)),
+    conformite: attestations.map((a) => a.conformite),
+  }), [attestations]);
 
   const sortedClients = useMemo(() => {
     return [...clients].sort((a, b) =>
@@ -322,6 +330,7 @@ const AttestationServiceFait = () => {
         toast.success('Attestation créée.');
       }
       rememberObjet(payload.objet);
+      memoriserTextesSaisis();
       const updated = await window.electronAPI.attestations.getAll();
       setAttestations(updated || []);
     } catch (error) {
@@ -530,7 +539,15 @@ const AttestationServiceFait = () => {
                   />
                 </div>
               </div>
-              <textarea rows={4} value={formData.intro} onChange={(e) => handleChange('intro', e.target.value)} placeholder="Ex : Nous soussignés, ... attestons par la présente que ..." />
+              <TexteSuggestions
+                liste="attestation_intro"
+                multiline
+                rows={4}
+                value={formData.intro}
+                onChange={(v) => handleChange('intro', v)}
+                extra={textesExistants.intro}
+                placeholder="Ex : Nous soussignés, ... attestons par la présente que ..."
+              />
             </div>
 
             <div className="form-group">
@@ -557,7 +574,15 @@ const AttestationServiceFait = () => {
                   </div>
                 </div>
               </div>
-              <textarea rows={8} value={formData.travaux} onChange={(e) => handleChange('travaux', e.target.value)} placeholder="Ex :\nRéalisation d'un massif en béton armé\nMise en place de poteaux et longrines\nTraitement anticorrosion" />
+              <TexteSuggestions
+                liste="attestation_travaux"
+                multiline
+                rows={8}
+                value={formData.travaux}
+                onChange={(v) => handleChange('travaux', v)}
+                extra={textesExistants.travaux}
+                placeholder={"Ex :\nRéalisation d'un massif en béton armé\nMise en place de poteaux et longrines\nTraitement anticorrosion"}
+              />
             </div>
 
             <div className="form-group">
@@ -573,7 +598,15 @@ const AttestationServiceFait = () => {
                   />
                 </div>
               </div>
-              <textarea rows={4} value={formData.conformite} onChange={(e) => handleChange('conformite', e.target.value)} placeholder="Ex : Les interventions ont été réalisées dans le respect des règles de l'art..." />
+              <TexteSuggestions
+                liste="attestation_conformite"
+                multiline
+                rows={4}
+                value={formData.conformite}
+                onChange={(v) => handleChange('conformite', v)}
+                extra={textesExistants.conformite}
+                placeholder="Ex : Les interventions ont été réalisées dans le respect des règles de l'art..."
+              />
             </div>
           </section>
 
