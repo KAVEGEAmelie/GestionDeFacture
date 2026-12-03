@@ -123,6 +123,15 @@ const servicesRecapDepuisProforma = (lignesProforma) => {
   return groupes;
 };
 
+// Blocs service -> actions à enregistrer : actions vides retirées, et un
+// service sans nom ni action remplie aussi.
+const nettoyerServicesRecap = (liste) => servicesRecapDeLaFiche({ recap_services: liste })
+  .map((svc) => ({
+    ...svc,
+    actions: svc.actions.filter((a) => a.action || a.controle || a.date || a.technicien || a.pieces || a.resultat),
+  }))
+  .filter((svc) => svc.service || svc.actions.length);
+
 // Services sans doublon ni entrée vide, dans l'ordre de saisie.
 const nettoyerServices = (services) => Array.from(new Set(arr(services).map(trim).filter(Boolean)));
 
@@ -154,6 +163,8 @@ const toStoredRecord = (form) => {
     duree: trim(form.duree),
     prochaine_action: trim(form.prochaine_action),
     obs_client: trim(form.obs_client),
+    // Détail facultatif par service / équipement (même format que la fiche récapitulative)
+    recap_services: nettoyerServicesRecap(form.recap_services),
   };
   return {
     date: form.date,
@@ -180,13 +191,7 @@ const toStoredRecord = (form) => {
 // Modèle récapitulatif : tout est dans `details` ; quelques champs sont
 // recopiés dans les colonnes pour la liste et la recherche.
 const toStoredRecap = (form) => {
-  // Actions vides retirées ; un service sans nom ni action remplie aussi
-  const recapServices = servicesRecapDeLaFiche({ recap_services: form.recap_services })
-    .map((svc) => ({
-      ...svc,
-      actions: svc.actions.filter((a) => a.action || a.controle || a.date || a.technicien || a.pieces || a.resultat),
-    }))
-    .filter((svc) => svc.service || svc.actions.length);
+  const recapServices = nettoyerServicesRecap(form.recap_services);
   const services = nettoyerServices(recapServices.map((s) => s.service));
   const details = {
     modele: 'recap',
@@ -812,6 +817,187 @@ const Interventions = () => {
     }
   };
 
+  // Fiches simplifiée et V11 : détail facultatif par service. Tant qu'il est
+  // vide, un simple bouton ; il démarre avec un bloc par service déjà choisi.
+  const demarrerDetailParService = () => {
+    const choisis = nettoyerServices(formData.services);
+    setFormData((prev) => ({
+      ...prev,
+      recap_services: choisis.length ? choisis.map((nom) => nouveauServiceRecap(nom)) : [nouveauServiceRecap()],
+    }));
+  };
+
+  const renderDetailParService = () => (
+    <section className="form-section">
+      <span className="form-section__eyebrow">Détail par service / équipement (facultatif)</span>
+      {arr(formData.recap_services).length === 0 ? (
+        <>
+          <p style={{ color: '#6b7280', fontSize: 13, marginTop: 0 }}>
+            Utile quand plusieurs actions ont été faites sur un ou plusieurs services : une action par ligne,
+            avec son contrôle et son résultat. Rien n'est imprimé tant que ce détail est vide.
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={demarrerDetailParService}>
+            <Plus size={16} />
+            Détailler par service / équipement
+          </button>
+        </>
+      ) : renderBlocsServices()}
+    </section>
+  );
+
+  // Blocs « service / équipement -> actions » : fiche récapitulative et
+  // « Détail par service » (facultatif) des fiches simplifiée et V11
+  const renderBlocsServices = () => (
+    <>
+      {arr(formData.recap_services).map((svc, s) => (
+        <div
+          key={s}
+          style={{ border: '1px solid #c7d2fe', borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: '#fafbff' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <strong style={{ color: '#1e3a8a' }}>
+              Service {String(s + 1).padStart(2, '0')}
+              <span style={{ color: '#6b7280', fontWeight: 400, marginLeft: 8 }}>
+                {arr(svc.actions).length} action{arr(svc.actions).length > 1 ? 's' : ''}
+              </span>
+            </strong>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button type="button" className="btn-icon" title="Monter le service" disabled={s === 0} onClick={() => moveServiceRecap(s, -1)}>
+                <ChevronUp size={15} />
+              </button>
+              <button type="button" className="btn-icon" title="Descendre le service" disabled={s === formData.recap_services.length - 1} onClick={() => moveServiceRecap(s, 1)}>
+                <ChevronDown size={15} />
+              </button>
+              <button type="button" className="btn-icon btn-icon-danger" title="Retirer le service et ses actions" onClick={() => removeServiceRecap(s)}>
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+
+          <div className="form-row" style={{ gridTemplateColumns: '1.6fr 1fr 0.8fr' }}>
+            <div className="form-group">
+              <label>Service(s) / équipement(s)</label>
+              <TexteSuggestions
+                liste="recap_service"
+                value={svc.service}
+                onChange={(v) => updateServiceRecap(s, 'service', v)}
+                extra={servicesSuggeres}
+                placeholder="Ex : Caisse principale – PC"
+              />
+            </div>
+            <div className="form-group">
+              <label>Validé par (nom et prénom(s))</label>
+              <input type="text" value={svc.valid_nom} onChange={(e) => updateServiceRecap(s, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
+            </div>
+            <div className="form-group">
+              <label>Date de validation</label>
+              <input type="date" value={svc.valid_date} onChange={(e) => updateServiceRecap(s, 'valid_date', e.target.value)} />
+            </div>
+          </div>
+
+          {arr(svc.actions).map((a, j) => (
+            <div
+              key={j}
+              style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '8px 10px', marginBottom: 8, background: '#fff' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>Action {j + 1}</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button type="button" className="btn-icon" title="Monter l'action" disabled={j === 0} onClick={() => moveActionRecap(s, j, -1)}>
+                    <ChevronUp size={14} />
+                  </button>
+                  <button type="button" className="btn-icon" title="Descendre l'action" disabled={j === svc.actions.length - 1} onClick={() => moveActionRecap(s, j, 1)}>
+                    <ChevronDown size={14} />
+                  </button>
+                  <button type="button" className="btn-icon btn-icon-danger" title="Retirer l'action" onClick={() => removeActionRecap(s, j)}>
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+              <div className="form-row" style={{ gridTemplateColumns: '2fr 1.2fr 1fr', alignItems: 'start' }}>
+                <div className="form-group">
+                  <label>Action réalisée</label>
+                  <TexteSuggestions
+                    liste="prestations"
+                    multiline
+                    rows={2}
+                    value={a.action}
+                    onChange={(v) => updateActionRecap(s, j, 'action', v)}
+                    extra={textesExistants.prestations}
+                    placeholder="Ex : Remplacement du disque dur 500 Go"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Contrôle</label>
+                  <TexteSuggestions
+                    liste="controle"
+                    value={a.controle}
+                    onChange={(v) => updateActionRecap(s, j, 'controle', v)}
+                    extra={textesExistants.controle}
+                    placeholder="Ex : Démarrage"
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Résultat</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 14px' }}>
+                    {[['ok', 'OK'], ['a_verifier', 'À vérifier']].map(([code, libelle]) => (
+                      <label key={code} style={checkboxRowStyle}>
+                        <input
+                          type="radio"
+                          checked={a.resultat === code}
+                          onChange={() => {}}
+                          onClick={() => updateActionRecap(s, j, 'resultat', a.resultat === code ? '' : code)}
+                        />
+                        {libelle}
+                      </label>
+                    ))}
+                  </div>
+                  {!a.resultat && <small style={{ color: '#9ca3af' }}>vide = à cocher à la main</small>}
+                </div>
+              </div>
+              <div className="form-row" style={{ gridTemplateColumns: '0.8fr 1.2fr 2fr' }}>
+                <div className="form-group">
+                  <label>Date <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                  <input type="date" value={a.date} onChange={(e) => updateActionRecap(s, j, 'date', e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label>Technicien(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                  <SearchableSelect
+                    options={techniciens.map((t) => ({ value: t, label: t }))}
+                    value={a.technicien}
+                    onChange={(val, option) => updateActionRecap(s, j, 'technicien', option?.label || val)}
+                    placeholder="Choisir ou saisir"
+                    noOptionsText="Tapez le nom puis Entrée"
+                    allowCustomValue
+                    commitOnBlur
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Pièce(s) utilisée(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                  <TexteSuggestions
+                    liste="pieces"
+                    value={a.pieces}
+                    onChange={(v) => updateActionRecap(s, j, 'pieces', v)}
+                    extra={textesExistants.pieces}
+                    placeholder="Ex : Disque dur 500 Go (1)"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => addActionRecap(s)}>
+            <Plus size={14} />
+            Ajouter une action à ce service
+          </button>
+        </div>
+      ))}
+      <button type="button" className="btn btn-secondary" onClick={addServiceRecap}>
+        <Plus size={16} />
+        Ajouter un service / équipement
+      </button>
+    </>
+  );
+
   return (
     <div className="page fade-in">
       <div className="page-header">
@@ -1107,8 +1293,10 @@ const Interventions = () => {
             </div>
           </section>
 
+          {renderDetailParService()}
+
           <section className="form-section">
-            <span className="form-section__eyebrow">6. Pièces / matériel utilisé</span>
+            <span className="form-section__eyebrow">6. Pièce(s) / matériel utilisé(s)</span>
             <div className="form-group">
               {texte('materiels', { placeholder: 'Pièces, consommables ou matériel utilisés / remplacés...' })}
             </div>
@@ -1220,6 +1408,8 @@ const Interventions = () => {
               {texte('travaux_realises', { rows: 4, placeholder: 'Décrivez les travaux effectués...' })}
             </div>
           </section>
+
+          {renderDetailParService()}
 
           <section className="form-section">
             <span className="form-section__eyebrow">5. Pièces / consommables / matériel utilisés ou remplacés</span>
@@ -1406,152 +1596,7 @@ const Interventions = () => {
               une case ou un champ laissé vide s'imprime à remplir à la main, et les colonnes
               « Pièce(s) », date et technicien n'apparaissent sur le PDF que si au moins une action les utilise.
             </p>
-            {arr(formData.recap_services).map((svc, s) => (
-              <div
-                key={s}
-                style={{ border: '1px solid #c7d2fe', borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: '#fafbff' }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <strong style={{ color: '#1e3a8a' }}>
-                    Service {String(s + 1).padStart(2, '0')}
-                    <span style={{ color: '#6b7280', fontWeight: 400, marginLeft: 8 }}>
-                      {arr(svc.actions).length} action{arr(svc.actions).length > 1 ? 's' : ''}
-                    </span>
-                  </strong>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button type="button" className="btn-icon" title="Monter le service" disabled={s === 0} onClick={() => moveServiceRecap(s, -1)}>
-                      <ChevronUp size={15} />
-                    </button>
-                    <button type="button" className="btn-icon" title="Descendre le service" disabled={s === formData.recap_services.length - 1} onClick={() => moveServiceRecap(s, 1)}>
-                      <ChevronDown size={15} />
-                    </button>
-                    <button type="button" className="btn-icon btn-icon-danger" title="Retirer le service et ses actions" onClick={() => removeServiceRecap(s)}>
-                      <X size={15} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="form-row" style={{ gridTemplateColumns: '1.6fr 1fr 0.8fr' }}>
-                  <div className="form-group">
-                    <label>Service(s) / équipement(s)</label>
-                    <TexteSuggestions
-                      liste="recap_service"
-                      value={svc.service}
-                      onChange={(v) => updateServiceRecap(s, 'service', v)}
-                      extra={servicesSuggeres}
-                      placeholder="Ex : Caisse principale – PC"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Validé par (nom et prénom(s))</label>
-                    <input type="text" value={svc.valid_nom} onChange={(e) => updateServiceRecap(s, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
-                  </div>
-                  <div className="form-group">
-                    <label>Date de validation</label>
-                    <input type="date" value={svc.valid_date} onChange={(e) => updateServiceRecap(s, 'valid_date', e.target.value)} />
-                  </div>
-                </div>
-
-                {arr(svc.actions).map((a, j) => (
-                  <div
-                    key={j}
-                    style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '8px 10px', marginBottom: 8, background: '#fff' }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>Action {j + 1}</span>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button type="button" className="btn-icon" title="Monter l'action" disabled={j === 0} onClick={() => moveActionRecap(s, j, -1)}>
-                          <ChevronUp size={14} />
-                        </button>
-                        <button type="button" className="btn-icon" title="Descendre l'action" disabled={j === svc.actions.length - 1} onClick={() => moveActionRecap(s, j, 1)}>
-                          <ChevronDown size={14} />
-                        </button>
-                        <button type="button" className="btn-icon btn-icon-danger" title="Retirer l'action" onClick={() => removeActionRecap(s, j)}>
-                          <X size={14} />
-                        </button>
-                      </div>
-                    </div>
-                    <div className="form-row" style={{ gridTemplateColumns: '2fr 1.2fr 1fr', alignItems: 'start' }}>
-                      <div className="form-group">
-                        <label>Action réalisée</label>
-                        <TexteSuggestions
-                          liste="prestations"
-                          multiline
-                          rows={2}
-                          value={a.action}
-                          onChange={(v) => updateActionRecap(s, j, 'action', v)}
-                          extra={textesExistants.prestations}
-                          placeholder="Ex : Remplacement du disque dur 500 Go"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Contrôle</label>
-                        <TexteSuggestions
-                          liste="controle"
-                          value={a.controle}
-                          onChange={(v) => updateActionRecap(s, j, 'controle', v)}
-                          extra={textesExistants.controle}
-                          placeholder="Ex : Démarrage"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Résultat</label>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 14px' }}>
-                          {[['ok', 'OK'], ['a_verifier', 'À vérifier']].map(([code, libelle]) => (
-                            <label key={code} style={checkboxRowStyle}>
-                              <input
-                                type="radio"
-                                checked={a.resultat === code}
-                                onChange={() => {}}
-                                onClick={() => updateActionRecap(s, j, 'resultat', a.resultat === code ? '' : code)}
-                              />
-                              {libelle}
-                            </label>
-                          ))}
-                        </div>
-                        {!a.resultat && <small style={{ color: '#9ca3af' }}>vide = à cocher à la main</small>}
-                      </div>
-                    </div>
-                    <div className="form-row" style={{ gridTemplateColumns: '0.8fr 1.2fr 2fr' }}>
-                      <div className="form-group">
-                        <label>Date <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
-                        <input type="date" value={a.date} onChange={(e) => updateActionRecap(s, j, 'date', e.target.value)} />
-                      </div>
-                      <div className="form-group">
-                        <label>Technicien(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
-                        <SearchableSelect
-                          options={techniciens.map((t) => ({ value: t, label: t }))}
-                          value={a.technicien}
-                          onChange={(val, option) => updateActionRecap(s, j, 'technicien', option?.label || val)}
-                          placeholder="Choisir ou saisir"
-                          noOptionsText="Tapez le nom puis Entrée"
-                          allowCustomValue
-                          commitOnBlur
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Pièce(s) utilisée(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
-                        <TexteSuggestions
-                          liste="pieces"
-                          value={a.pieces}
-                          onChange={(v) => updateActionRecap(s, j, 'pieces', v)}
-                          extra={textesExistants.pieces}
-                          placeholder="Ex : Disque dur 500 Go (1)"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => addActionRecap(s)}>
-                  <Plus size={14} />
-                  Ajouter une action à ce service
-                </button>
-              </div>
-            ))}
-            <button type="button" className="btn btn-secondary" onClick={addServiceRecap}>
-              <Plus size={16} />
-              Ajouter un service / équipement
-            </button>
+            {renderBlocsServices()}
           </section>
 
           <section className="form-section">
