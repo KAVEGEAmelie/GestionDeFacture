@@ -8,6 +8,7 @@ import {
   generateInterventionPDF,
   generateInterventionV11PDF,
   generateInterventionRecapPDF,
+  servicesRecapDeLaFiche,
   FIT_RECAP_APPRECIATION_OPTIONS,
   FIT_RECAP_RECOMMANDATIONS_DEFAUT,
   FIT_CATEGORIE_OPTIONS,
@@ -82,7 +83,7 @@ const buildDefaultForm = () => ({
   proforma_date: '',
   periode: '',
   objet: '',
-  recap_lignes: [],
+  recap_services: [],
   appreciation: '',
   observations_globales: '',
   signataire_its_nom: '',
@@ -91,34 +92,34 @@ const buildDefaultForm = () => ({
   signataire_client_date: '',
 });
 
-// Ligne du tableau récapitulatif : resultat = '' (case vide), 'ok' ou 'a_verifier'
-const nouvelleLigneRecap = (service = '', prestations = '') => ({
-  service, prestations, controle: '', resultat: '', valid_nom: '', valid_date: '',
+// Fiche récapitulative : un service (ou équipement) regroupe une ou plusieurs
+// actions. Tout est facultatif sauf ce qu'on choisit de remplir.
+// resultat = '' (case vide à cocher à la main), 'ok' ou 'a_verifier'.
+const nouvelleActionRecap = (action = '') => ({
+  action, controle: '', resultat: '', date: '', technicien: '', pieces: '',
+});
+const nouveauServiceRecap = (service = '', actions = [nouvelleActionRecap()]) => ({
+  service, valid_nom: '', valid_date: '', actions,
 });
 
-// Lignes de proforma regroupées par section : une ligne par service / équipement
-const lignesRecapDepuisProforma = (lignesProforma) => {
+// Proforma -> services : une section = un service, une ligne = une action
+const servicesRecapDepuisProforma = (lignesProforma) => {
   const groupes = [];
   (lignesProforma || []).forEach((l) => {
     const section = trim(l.section_titre);
-    let groupe = groupes.find((g) => g.section === section);
+    let groupe = groupes.find((g) => g.service === section);
     if (!groupe) {
-      groupe = { section, articles: [] };
+      groupe = nouveauServiceRecap(section, []);
       groupes.push(groupe);
     }
     const quantite = Number(l.quantite) || 0;
     const designation = trim(l.designation);
-    if (designation) groupe.articles.push(quantite > 1 ? `${designation} (quantité ${quantite})` : designation);
+    if (designation) {
+      groupe.actions.push(nouvelleActionRecap(quantite > 1 ? `${designation} (quantité ${quantite})` : designation));
+    }
   });
-  return groupes.map((g) => nouvelleLigneRecap(g.section, phraseArticles(g.articles)));
-};
-
-// « Antenne M5, Câble, Mât » -> « Antenne M5, Câble et Mât. »
-// L'écriture des articles est conservée (marques : Windows, Canon, HP…).
-const phraseArticles = (mots) => {
-  if (!mots.length) return '';
-  const phrase = mots.length > 1 ? `${mots.slice(0, -1).join(', ')} et ${mots[mots.length - 1]}` : mots[0];
-  return /[.!?]$/.test(phrase) ? phrase : `${phrase}.`;
+  groupes.forEach((g) => { if (!g.actions.length) g.actions.push(nouvelleActionRecap()); });
+  return groupes;
 };
 
 // Services sans doublon ni entrée vide, dans l'ordre de saisie.
@@ -178,17 +179,14 @@ const toStoredRecord = (form) => {
 // Modèle récapitulatif : tout est dans `details` ; quelques champs sont
 // recopiés dans les colonnes pour la liste et la recherche.
 const toStoredRecap = (form) => {
-  const recapLignes = arr(form.recap_lignes)
-    .map((l) => ({
-      service: trim(l.service),
-      prestations: trim(l.prestations),
-      controle: trim(l.controle),
-      resultat: ['ok', 'a_verifier'].includes(l.resultat) ? l.resultat : '',
-      valid_nom: trim(l.valid_nom),
-      valid_date: l.valid_date || '',
+  // Actions vides retirées ; un service sans nom ni action remplie aussi
+  const recapServices = servicesRecapDeLaFiche({ recap_services: form.recap_services })
+    .map((svc) => ({
+      ...svc,
+      actions: svc.actions.filter((a) => a.action || a.controle || a.date || a.technicien || a.pieces || a.resultat),
     }))
-    .filter((l) => l.service || l.prestations || l.controle);
-  const services = nettoyerServices(recapLignes.map((l) => l.service));
+    .filter((svc) => svc.service || svc.actions.length);
+  const services = nettoyerServices(recapServices.map((s) => s.service));
   const details = {
     modele: 'recap',
     services,
@@ -197,7 +195,7 @@ const toStoredRecap = (form) => {
     proforma_date: form.proforma_date || '',
     periode: trim(form.periode),
     objet: trim(form.objet),
-    recap_lignes: recapLignes,
+    recap_services: recapServices,
     recommandations: String(form.recommandations || '').trim(),
     appreciation: form.appreciation || '',
     observations_globales: trim(form.observations_globales),
@@ -227,7 +225,11 @@ const toForm = (record) => {
   });
   form.date = record.date || todayISO();
   form.modele = ['v11', 'recap'].includes(record.modele) ? record.modele : 'simplifie';
-  form.recap_lignes = arr(record.recap_lignes).map((l) => ({ ...nouvelleLigneRecap(), ...l }));
+  // Anciennes fiches (une ligne par service) converties en services à une action
+  form.recap_services = servicesRecapDeLaFiche(record).map((svc) => ({
+    ...svc,
+    actions: svc.actions.length ? svc.actions : [nouvelleActionRecap()],
+  }));
   // Fiches enregistrées avant les services multiples : un seul service,
   // stocké en texte dans client_adresse.
   form.services = Array.isArray(record.services) && record.services.length
@@ -335,9 +337,13 @@ const Interventions = () => {
       ['description_probleme', 'diagnostic', 'travaux_realises', 'materiels', 'recommandations', 'data_obs',
         'obs_client', 'accessoires', 'prochaine_action', 'donnees_autres', 'observations_globales', 'periode']
         .forEach((champ) => ajouter(champ, f[champ]));
-      arr(f.recap_lignes).forEach((l) => {
-        ajouter('prestations', l.prestations);
-        ajouter('controle', l.controle);
+      servicesRecapDeLaFiche(f).forEach((svc) => {
+        ajouter('recap_service', svc.service);
+        svc.actions.forEach((a) => {
+          ajouter('prestations', a.action);
+          ajouter('controle', a.controle);
+          ajouter('pieces', a.pieces);
+        });
       });
     });
     return champs;
@@ -627,11 +633,12 @@ const Interventions = () => {
 
   const handleProformaSelect = async (proformaId) => {
     if (!proformaId) return;
-    const dejaRempli = arr(formData.recap_lignes).some((l) => trim(l.prestations) || trim(l.controle));
+    const dejaRempli = arr(formData.recap_services).some((svc) =>
+      arr(svc.actions).some((a) => trim(a.action) || trim(a.controle)));
     if (dejaRempli) {
       const ok = await confirm({
         title: 'Remplacer le tableau ?',
-        message: 'Les lignes du tableau récapitulatif vont être remplacées par celles de la proforma choisie.',
+        message: 'Les services et actions du tableau récapitulatif vont être remplacés par ceux de la proforma choisie.',
         confirmText: 'Remplacer',
       });
       if (!ok) return;
@@ -639,7 +646,7 @@ const Interventions = () => {
     try {
       const p = await window.electronAPI.proformas.getById(Number(proformaId));
       if (!p) return;
-      const lignes = lignesRecapDepuisProforma(p.lignes);
+      const services = servicesRecapDepuisProforma(p.lignes);
       setFormData((prev) => ({
         ...prev,
         proforma_id: p.id,
@@ -648,41 +655,41 @@ const Interventions = () => {
         client_nom: p.client_nom || prev.client_nom,
         client_contact: p.client_telephone || prev.client_contact,
         objet: p.objet || prev.objet,
-        recap_lignes: lignes.length ? lignes : [nouvelleLigneRecap()],
+        recap_services: services.length ? services : [nouveauServiceRecap()],
       }));
-      if (lignes.length === 1 && !lignes[0].service) {
-        toast.info("Cette proforma n'a pas de sections : renseignez les services ligne par ligne.");
+      if (services.length === 1 && !services[0].service) {
+        toast.info("Cette proforma n'a pas de sections : ses lignes sont regroupées dans un seul service, à renommer ou à répartir.");
       }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Impossible de charger la proforma.'));
     }
   };
 
-  const updateLigneRecap = (index, key, value) => {
-    setFormData((prev) => {
-      const recap_lignes = [...arr(prev.recap_lignes)];
-      recap_lignes[index] = { ...recap_lignes[index], [key]: value };
-      return { ...prev, recap_lignes };
-    });
+  // Mise à jour immuable d'un service (index s) ou d'une de ses actions (index a)
+  const majServices = (fn) => setFormData((prev) => ({ ...prev, recap_services: fn(arr(prev.recap_services)) }));
+  const deplacer = (liste, index, delta) => {
+    const cible = index + delta;
+    if (cible < 0 || cible >= liste.length) return liste;
+    const copie = [...liste];
+    [copie[index], copie[cible]] = [copie[cible], copie[index]];
+    return copie;
   };
 
-  const addLigneRecap = () => {
-    setFormData((prev) => ({ ...prev, recap_lignes: [...arr(prev.recap_lignes), nouvelleLigneRecap()] }));
-  };
+  const updateServiceRecap = (s, key, value) =>
+    majServices((liste) => liste.map((svc, i) => (i === s ? { ...svc, [key]: value } : svc)));
+  const addServiceRecap = () => majServices((liste) => [...liste, nouveauServiceRecap()]);
+  const removeServiceRecap = (s) => majServices((liste) => liste.filter((_, i) => i !== s));
+  const moveServiceRecap = (s, delta) => majServices((liste) => deplacer(liste, s, delta));
 
-  const removeLigneRecap = (index) => {
-    setFormData((prev) => ({ ...prev, recap_lignes: arr(prev.recap_lignes).filter((_, i) => i !== index) }));
-  };
-
-  const moveLigneRecap = (index, delta) => {
-    setFormData((prev) => {
-      const recap_lignes = [...arr(prev.recap_lignes)];
-      const cible = index + delta;
-      if (cible < 0 || cible >= recap_lignes.length) return prev;
-      [recap_lignes[index], recap_lignes[cible]] = [recap_lignes[cible], recap_lignes[index]];
-      return { ...prev, recap_lignes };
-    });
-  };
+  const majActions = (s, fn) =>
+    majServices((liste) => liste.map((svc, i) => (i === s ? { ...svc, actions: fn(arr(svc.actions)) } : svc)));
+  const updateActionRecap = (s, a, key, value) =>
+    majActions(s, (actions) => actions.map((act, j) => (j === a ? { ...act, [key]: value } : act)));
+  const addActionRecap = (s) => majActions(s, (actions) => [...actions, nouvelleActionRecap()]);
+  // Un service garde toujours au moins une action (vide)
+  const removeActionRecap = (s, a) =>
+    majActions(s, (actions) => (actions.length > 1 ? actions.filter((_, j) => j !== a) : [nouvelleActionRecap()]));
+  const moveActionRecap = (s, a, delta) => majActions(s, (actions) => deplacer(actions, a, delta));
 
   const resetForm = async () => {
     const ok = await confirm({
@@ -724,9 +731,13 @@ const Interventions = () => {
       setInterventions(updated || []);
       // Mémorise technicien et site/service pour les prochaines fiches
       if (window.electronAPI.listes) {
-        if (payload.intervenant) {
-          await window.electronAPI.listes.add('technicien', payload.intervenant);
-          setTechniciens((prev) => (prev.includes(payload.intervenant) ? prev : [...prev, payload.intervenant].sort((a, b) => a.localeCompare(b, 'fr'))));
+        // Technicien de l'en-tête + ceux saisis sur les actions (fiche récapitulative)
+        const nomsTechniciens = new Set([payload.intervenant,
+          ...arr(payload.recap_services).flatMap((svc) => arr(svc.actions).map((a) => a.technicien))]
+          .map(trim).filter(Boolean));
+        for (const nom of nomsTechniciens) {
+          await window.electronAPI.listes.add('technicien', nom);
+          setTechniciens((prev) => (prev.includes(nom) ? prev : [...prev, nom].sort((a, b) => a.localeCompare(b, 'fr'))));
         }
         // Fiche récapitulative : ses lignes sont des équipements, pas des sites
         for (const service of payload.modele === 'recap' ? [] : payload.services) {
@@ -1383,87 +1394,155 @@ const Interventions = () => {
           <section className="form-section">
             <span className="form-section__eyebrow">1. Récapitulatif des prestations et contrôles</span>
             <p style={{ color: '#6b7280', fontSize: 13, marginTop: 0 }}>
-              Une ligne par service / équipement. Le résultat et la validation sont facultatifs :
-              laissés vides, ils s'impriment en cases et lignes à remplir à la main.
+              Un bloc par service / équipement, avec une ou plusieurs actions. Tout est facultatif :
+              une case ou un champ laissé vide s'imprime à remplir à la main, et les colonnes
+              « Pièce(s) », date et technicien n'apparaissent sur le PDF que si au moins une action les utilise.
             </p>
-            {arr(formData.recap_lignes).map((l, index) => (
+            {arr(formData.recap_services).map((svc, s) => (
               <div
-                key={index}
-                style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 10 }}
+                key={s}
+                style={{ border: '1px solid #c7d2fe', borderRadius: 10, padding: '12px 14px', marginBottom: 14, background: '#fafbff' }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                  <strong style={{ color: '#1e3a8a' }}>Ligne {String(index + 1).padStart(2, '0')}</strong>
+                  <strong style={{ color: '#1e3a8a' }}>
+                    Service {String(s + 1).padStart(2, '0')}
+                    <span style={{ color: '#6b7280', fontWeight: 400, marginLeft: 8 }}>
+                      {arr(svc.actions).length} action{arr(svc.actions).length > 1 ? 's' : ''}
+                    </span>
+                  </strong>
                   <div style={{ display: 'flex', gap: 4 }}>
-                    <button type="button" className="btn-icon" title="Monter" disabled={index === 0} onClick={() => moveLigneRecap(index, -1)}>
+                    <button type="button" className="btn-icon" title="Monter le service" disabled={s === 0} onClick={() => moveServiceRecap(s, -1)}>
                       <ChevronUp size={15} />
                     </button>
-                    <button type="button" className="btn-icon" title="Descendre" disabled={index === formData.recap_lignes.length - 1} onClick={() => moveLigneRecap(index, 1)}>
+                    <button type="button" className="btn-icon" title="Descendre le service" disabled={s === formData.recap_services.length - 1} onClick={() => moveServiceRecap(s, 1)}>
                       <ChevronDown size={15} />
                     </button>
-                    <button type="button" className="btn-icon btn-icon-danger" title="Retirer la ligne" onClick={() => removeLigneRecap(index)}>
+                    <button type="button" className="btn-icon btn-icon-danger" title="Retirer le service et ses actions" onClick={() => removeServiceRecap(s)}>
                       <X size={15} />
                     </button>
                   </div>
                 </div>
-                <div className="form-row" style={{ gridTemplateColumns: '1fr 2fr 1fr' }}>
+
+                <div className="form-row" style={{ gridTemplateColumns: '1.6fr 1fr 0.8fr' }}>
                   <div className="form-group">
                     <label>Service(s) / équipement(s)</label>
-                    <input type="text" value={l.service} onChange={(e) => updateLigneRecap(index, 'service', e.target.value)} placeholder="Ex : Maison du Directeur – Wi-Fi" />
-                  </div>
-                  <div className="form-group">
-                    <label>Prestation(s) selon proforma</label>
                     <TexteSuggestions
-                      liste="prestations"
-                      multiline
-                      rows={2}
-                      value={l.prestations}
-                      onChange={(v) => updateLigneRecap(index, 'prestations', v)}
-                      extra={textesExistants.prestations}
+                      liste="recap_service"
+                      value={svc.service}
+                      onChange={(v) => updateServiceRecap(s, 'service', v)}
+                      extra={textesExistants.recap_service}
+                      placeholder="Ex : Caisse principale – PC"
                     />
-                  </div>
-                  <div className="form-group">
-                    <label>Contrôle(s)</label>
-                    <TexteSuggestions
-                      liste="controle"
-                      value={l.controle}
-                      onChange={(v) => updateLigneRecap(index, 'controle', v)}
-                      extra={textesExistants.controle}
-                      placeholder="Ex : Liaison et accès Wi-Fi"
-                    />
-                  </div>
-                </div>
-                <div className="form-row" style={{ gridTemplateColumns: '1.3fr 1fr 0.8fr', alignItems: 'end' }}>
-                  <div className="form-group">
-                    <label>Résultat</label>
-                    <div style={{ display: 'flex', gap: 16 }}>
-                      {[['ok', 'OK'], ['a_verifier', 'À vérifier']].map(([code, libelle]) => (
-                        <label key={code} style={checkboxRowStyle}>
-                          <input
-                            type="radio"
-                            checked={l.resultat === code}
-                            onChange={() => {}}
-                            onClick={() => updateLigneRecap(index, 'resultat', l.resultat === code ? '' : code)}
-                          />
-                          {libelle}
-                        </label>
-                      ))}
-                      {!l.resultat && <span style={{ color: '#9ca3af', fontSize: 13, alignSelf: 'center' }}>à cocher à la main</span>}
-                    </div>
                   </div>
                   <div className="form-group">
                     <label>Validé par (nom et prénom(s))</label>
-                    <input type="text" value={l.valid_nom} onChange={(e) => updateLigneRecap(index, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
+                    <input type="text" value={svc.valid_nom} onChange={(e) => updateServiceRecap(s, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
                   </div>
                   <div className="form-group">
                     <label>Date de validation</label>
-                    <input type="date" value={l.valid_date} onChange={(e) => updateLigneRecap(index, 'valid_date', e.target.value)} />
+                    <input type="date" value={svc.valid_date} onChange={(e) => updateServiceRecap(s, 'valid_date', e.target.value)} />
                   </div>
                 </div>
+
+                {arr(svc.actions).map((a, j) => (
+                  <div
+                    key={j}
+                    style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '8px 10px', marginBottom: 8, background: '#fff' }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: '#374151' }}>Action {j + 1}</span>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button type="button" className="btn-icon" title="Monter l'action" disabled={j === 0} onClick={() => moveActionRecap(s, j, -1)}>
+                          <ChevronUp size={14} />
+                        </button>
+                        <button type="button" className="btn-icon" title="Descendre l'action" disabled={j === svc.actions.length - 1} onClick={() => moveActionRecap(s, j, 1)}>
+                          <ChevronDown size={14} />
+                        </button>
+                        <button type="button" className="btn-icon btn-icon-danger" title="Retirer l'action" onClick={() => removeActionRecap(s, j)}>
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="form-row" style={{ gridTemplateColumns: '2fr 1.2fr 1fr', alignItems: 'start' }}>
+                      <div className="form-group">
+                        <label>Action réalisée</label>
+                        <TexteSuggestions
+                          liste="prestations"
+                          multiline
+                          rows={2}
+                          value={a.action}
+                          onChange={(v) => updateActionRecap(s, j, 'action', v)}
+                          extra={textesExistants.prestations}
+                          placeholder="Ex : Remplacement du disque dur 500 Go"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Contrôle</label>
+                        <TexteSuggestions
+                          liste="controle"
+                          value={a.controle}
+                          onChange={(v) => updateActionRecap(s, j, 'controle', v)}
+                          extra={textesExistants.controle}
+                          placeholder="Ex : Démarrage"
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Résultat</label>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 14px' }}>
+                          {[['ok', 'OK'], ['a_verifier', 'À vérifier']].map(([code, libelle]) => (
+                            <label key={code} style={checkboxRowStyle}>
+                              <input
+                                type="radio"
+                                checked={a.resultat === code}
+                                onChange={() => {}}
+                                onClick={() => updateActionRecap(s, j, 'resultat', a.resultat === code ? '' : code)}
+                              />
+                              {libelle}
+                            </label>
+                          ))}
+                        </div>
+                        {!a.resultat && <small style={{ color: '#9ca3af' }}>vide = à cocher à la main</small>}
+                      </div>
+                    </div>
+                    <div className="form-row" style={{ gridTemplateColumns: '0.8fr 1.2fr 2fr' }}>
+                      <div className="form-group">
+                        <label>Date <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                        <input type="date" value={a.date} onChange={(e) => updateActionRecap(s, j, 'date', e.target.value)} />
+                      </div>
+                      <div className="form-group">
+                        <label>Technicien(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                        <SearchableSelect
+                          options={techniciens.map((t) => ({ value: t, label: t }))}
+                          value={a.technicien}
+                          onChange={(val, option) => updateActionRecap(s, j, 'technicien', option?.label || val)}
+                          placeholder="Choisir ou saisir"
+                          noOptionsText="Tapez le nom puis Entrée"
+                          allowCustomValue
+                          commitOnBlur
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label>Pièce(s) utilisée(s) <small style={{ color: '#9ca3af', fontWeight: 400 }}>(facultatif)</small></label>
+                        <TexteSuggestions
+                          liste="pieces"
+                          value={a.pieces}
+                          onChange={(v) => updateActionRecap(s, j, 'pieces', v)}
+                          extra={textesExistants.pieces}
+                          placeholder="Ex : Disque dur 500 Go (1)"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => addActionRecap(s)}>
+                  <Plus size={14} />
+                  Ajouter une action à ce service
+                </button>
               </div>
             ))}
-            <button type="button" className="btn btn-secondary" onClick={addLigneRecap}>
+            <button type="button" className="btn btn-secondary" onClick={addServiceRecap}>
               <Plus size={16} />
-              Ajouter une ligne
+              Ajouter un service / équipement
             </button>
           </section>
 

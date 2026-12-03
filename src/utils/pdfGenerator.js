@@ -2363,6 +2363,32 @@ export const FIT_RECAP_RECOMMANDATIONS_DEFAUT = [
   '• Mise à jour périodique des systèmes d’exploitation et des logiciels.',
 ].join('\n');
 
+// Services de la fiche récapitulative, chacun avec ses actions.
+// Format actuel : recap_services = [{ service, valid_nom, valid_date,
+//   actions: [{ action, controle, resultat, date, technicien, pieces }] }]
+// Ancien format (une ligne par service) : recap_lignes, converti en un
+// service à une action. resultat = '' (case vide), 'ok' ou 'a_verifier'.
+export const servicesRecapDeLaFiche = (fiche) => {
+  const s = (v) => String(v ?? '').trim();
+  const action = (a = {}) => ({
+    action: s(a.action), controle: s(a.controle),
+    resultat: ['ok', 'a_verifier'].includes(a.resultat) ? a.resultat : '',
+    date: s(a.date), technicien: s(a.technicien), pieces: s(a.pieces),
+  });
+  const source = Array.isArray(fiche?.recap_services) && fiche.recap_services.length
+    ? fiche.recap_services
+    : (Array.isArray(fiche?.recap_lignes) ? fiche.recap_lignes : []).map((l) => ({
+      service: l.service, valid_nom: l.valid_nom, valid_date: l.valid_date,
+      actions: [{ action: l.prestations, controle: l.controle, resultat: l.resultat }],
+    }));
+  return source.map((svc) => ({
+    service: s(svc.service),
+    valid_nom: s(svc.valid_nom),
+    valid_date: s(svc.valid_date),
+    actions: (Array.isArray(svc.actions) ? svc.actions : []).map(action),
+  }));
+};
+
 const dateFr = (value) => {
   const s = String(value || '').trim();
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
@@ -2401,7 +2427,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
     headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, valign: 'middle', cellPadding: 2.2 },
     bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top' },
     styles: { lineColor: COLORS.ink, lineWidth: 0.2 },
-    margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 28 },
+    margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 26 },
     didDrawPage: (data) => {
       if (data.pageNumber > 1) { drawPageFrame(doc); drawFooter(doc, parametres); }
     },
@@ -2455,38 +2481,128 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
 
   // --- 1. Récapitulatif des prestations et contrôles ---
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '1. Récapitulatif des prestations et contrôles');
-  const lignes = (Array.isArray(fiche.recap_lignes) ? fiche.recap_lignes : [])
-    .filter((l) => l && ['service', 'prestations', 'controle'].some((k) => String(l[k] || '').trim()));
-  const lignesTableau = lignes.length ? lignes : Array.from({ length: 5 }, () => ({}));
-  const colCtrl = 48;
+  // Services remplis (nom ou action) ; fiche vierge : 5 services d'une action
+  const servicesRemplis = servicesRecapDeLaFiche(fiche)
+    .map((svc) => ({
+      ...svc,
+      actions: svc.actions.filter((a) => a.action || a.controle || a.date || a.technicien || a.pieces || a.resultat),
+    }))
+    .filter((svc) => svc.service || svc.actions.length)
+    .map((svc) => ({ ...svc, actions: svc.actions.length ? svc.actions : [{}] }));
+  const servicesTableau = servicesRemplis.length
+    ? servicesRemplis
+    : Array.from({ length: 5 }, () => ({ service: '', actions: [{}] }));
+  const toutesActions = servicesTableau.flatMap((svc) => svc.actions);
+  // Colonne « Pièce(s) » seulement si au moins une action en indique
+  const avecPieces = toutesActions.some((a) => a.pieces);
+  const colService = 40;
+  const colCtrl = 44;
+  const colPieces = avecPieces ? 38 : 0;
+  const colAction = contentW - colService - colCtrl - colPieces;
+  // Date et technicien : petite ligne grise sous l'action (pas de colonne en plus)
+  const metaAction = (a) => [a.date ? `Le ${dateFr(a.date)}` : '', a.technicien || ''].filter(Boolean).join(' — ');
+
+  // Colonne service « fusionnée » sans rowSpan (qui ne sait pas passer une
+  // page) : nom sur la 1re action, pas de trait entre les actions du groupe.
+  const trait = 0.2;
+  const bords = (premier, dernier) => ({ top: premier ? trait : 0, bottom: dernier ? trait : 0, left: trait, right: trait });
+  const corps = [];
+  const actionDeLaLigne = []; // index de ligne du tableau -> action
+  servicesTableau.forEach((svc, g) => {
+    svc.actions.forEach((a, j) => {
+      const meta = metaAction(a);
+      const premier = j === 0;
+      const cellules = [{
+        content: premier ? (svc.service || '') : '',
+        styles: { fontStyle: 'bold', lineWidth: bords(premier, j === svc.actions.length - 1) },
+        _groupe: g, _premier: premier, _service: svc.service || '',
+      }];
+      cellules.push({ content: [a.action || '', meta].filter(Boolean).join('\n'), _meta: meta });
+      if (avecPieces) cellules.push(a.pieces || '');
+      // Dernière ligne de la cellule contrôle réservée aux cases OK / À vérifier
+      // (sans texte de contrôle : une seule ligne, celle des cases)
+      cellules.push(a.controle ? `${a.controle}\n ` : ' ');
+      corps.push(cellules);
+      actionDeLaLigne.push(a);
+    });
+  });
+  const colCtrlIndex = avecPieces ? 3 : 2;
+  const hauteurLigne = (8.8 * 1.15) / doc.internal.scaleFactor;
+  const pageDuGroupe = {}; // groupe (service) -> dernière page où il a été dessiné
+
   doc.autoTable({
     ...tableDefaults,
     startY: y - 2,
-    head: [['Service(s) / équipement(s)', 'Prestation(s) selon proforma', 'Contrôle(s) / résultat']],
-    // La dernière ligne de la 3e colonne est réservée aux cases OK / À vérifier
-    body: lignesTableau.map((l) => [
-      String(l.service || '').trim(),
-      String(l.prestations || '').trim(),
-      `${String(l.controle || '').trim()}\n `,
-    ]),
+    head: [[
+      'Service(s) / équipement(s)', 'Action(s) réalisée(s)',
+      ...(avecPieces ? ['Pièce(s) utilisée(s)'] : []),
+      'Contrôle(s) / résultat',
+    ]],
+    body: corps,
     columnStyles: {
-      0: { cellWidth: 44, fontStyle: 'bold' },
-      1: { cellWidth: contentW - 44 - colCtrl },
-      2: { cellWidth: colCtrl },
+      0: { cellWidth: colService },
+      1: { cellWidth: colAction },
+      ...(avecPieces ? { 2: { cellWidth: colPieces } } : {}),
+      [colCtrlIndex]: { cellWidth: colCtrl },
     },
-    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: lignes.length ? 0 : 12 },
+    bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: servicesRemplis.length ? 0 : 12 },
+    rowPageBreak: 'avoid',
+    // Bas de page : on ferme la colonne service sous la dernière ligne dessinée
+    didDrawPage: (data) => {
+      tableDefaults.didDrawPage(data);
+      doc.setDrawColor(...COLORS.ink);
+      doc.setLineWidth(trait);
+      doc.line(contentLeft, data.cursor.y, contentLeft + colService, data.cursor.y);
+    },
+    willDrawCell: (data) => {
+      const raw = data.section === 'body' && data.cell.raw;
+      // Service coupé par un saut de page : nom rappelé « (suite) » et case refermée en haut
+      if (raw && raw._groupe !== undefined) {
+        const page = doc.internal.getCurrentPageInfo().pageNumber;
+        if (!raw._premier && pageDuGroupe[raw._groupe] !== page && raw._service) {
+          // Nom complet s'il tient dans la hauteur de la ligne, sinon « (suite) » seul
+          const lignesDispo = Math.max(1, Math.floor((data.cell.height - 2 * 2) / hauteurLigne));
+          const complet = doc.splitTextToSize(`${raw._service} (suite)`, colService - 4);
+          data.cell.text = complet.length <= lignesDispo ? complet : ['(suite)'];
+          data.cell.styles.fontStyle = 'italic';
+          data.cell.styles.textColor = COLORS.grey;
+          data.cell.styles.lineWidth = { ...data.cell.styles.lineWidth, top: trait };
+        }
+        pageDuGroupe[raw._groupe] = page;
+        return;
+      }
+      // Ligne « date — technicien » : retirée du rendu normal, redessinée en gris
+      const meta = raw && raw._meta;
+      if (!meta) return;
+      const largeur = data.cell.width - data.cell.padding('left') - data.cell.padding('right');
+      const nbMeta = doc.splitTextToSize(meta, largeur).length;
+      data.cell.text = data.cell.text.slice(0, Math.max(0, data.cell.text.length - nbMeta));
+    },
     didDrawCell: (data) => {
-      if (data.section !== 'body' || data.column.index !== 2) return;
-      const ligne = lignesTableau[data.row.index] || {};
+      if (data.section !== 'body') return;
+      const meta = data.cell.raw && data.cell.raw._meta;
+      if (meta && data.column.index === 1) {
+        const largeur = data.cell.width - data.cell.padding('left') - data.cell.padding('right');
+        let ty = data.cell.y + data.cell.padding('top') + hauteurLigne * 0.8 + data.cell.text.length * hauteurLigne;
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(8);
+        doc.setTextColor(...COLORS.grey);
+        doc.splitTextToSize(meta, largeur).forEach((t) => {
+          doc.text(t, data.cell.x + data.cell.padding('left'), ty);
+          ty += hauteurLigne;
+        });
+      }
+      if (data.column.index !== colCtrlIndex) return;
+      const action = actionDeLaLigne[data.row.index] || {};
       const by = data.cell.y + data.cell.height - 2.6;
       const x = data.cell.x + 2;
-      drawFitCheckboxV11(doc, x, by, ligne.resultat === 'ok');
+      drawFitCheckboxV11(doc, x, by, action.resultat === 'ok');
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.4);
       doc.setTextColor(...COLORS.ink);
       doc.text('OK', x + 4.2, by);
       const x2 = x + 13;
-      drawFitCheckboxV11(doc, x2, by, ligne.resultat === 'a_verifier');
+      drawFitCheckboxV11(doc, x2, by, action.resultat === 'a_verifier');
       doc.text('À vérifier', x2 + 4.2, by);
     },
   });
@@ -2522,9 +2638,12 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   y += 5;
 
   // --- 3.1. Validation par les responsables des services ---
-  const services = lignes.filter((l) => String(l.service || '').trim());
+  // Une ligne par service nommé, quel que soit son nombre d'actions
+  const services = servicesRemplis.filter((svc) => svc.service);
   const lignesValidation = services.length ? services : Array.from({ length: 5 }, () => ({}));
-  y = ensureSpace(y, 30 + Math.min(lignesValidation.length, 3) * 11);
+  // Titre + phrase + en-tête + première ligne ensemble ; le tableau continue
+  // sur la page suivante si besoin (en-tête répété)
+  y = ensureSpace(y, 10 + 12 + 10 + 11);
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, '3.1. Validation par les responsables des services / utilisateurs');
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -2555,11 +2674,13 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
       3: { cellWidth: 26, halign: 'center' },
       4: { cellWidth: 32 },
     },
+    rowPageBreak: 'avoid', // une ligne de signature n'est jamais coupée en deux
   });
   y = doc.lastAutoTable.finalY + 8;
 
   // --- 3.2. Validation technique globale ---
-  y = ensureSpace(y, 42);
+  // Titre + phrase + appréciation ensemble ; les lignes d'observation suivent
+  y = ensureSpace(y, 10 + 12 + 8);
   y = drawFitSectionBarV11(doc, contentLeft, contentW, y, `3.2. Validation technique globale${fiche.client_nom ? ` – ${fiche.client_nom}` : ''}`);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);

@@ -183,23 +183,26 @@ export async function insererExempleFicheRecap(a = api()) {
     }))),
   });
   const p = await a.proformas.getById(proforma.id);
-  const recapLignes = CHP_SECTIONS.map(([service, controle, articles], i) => ({
+  // Un service par section, une action par ligne de proforma (comme le
+  // pré-remplissage). Les deux premiers services sont remplis dans
+  // l'application (résultats, dates, technicien, pièces), les autres à la main.
+  const recapServices = CHP_SECTIONS.map(([service, controle, articles], i) => ({
     service,
-    prestations: (() => {
-      // Même rédaction que le pré-remplissage : articles séparés par des virgules, « et » final
-      const mots = articles.map(([d, , q]) => (q > 1 ? `${d} (quantité ${q})` : d));
-      return `${mots.length > 1 ? `${mots.slice(0, -1).join(', ')} et ${mots[mots.length - 1]}` : mots[0]}.`;
-    })(),
-    controle,
-    // Les deux premières lignes remplies dans l'application, les autres à la main
-    resultat: i === 0 ? 'ok' : i === 1 ? 'a_verifier' : '',
     valid_nom: i === 0 ? 'Kodjo AMEGAN' : '',
     valid_date: i === 0 ? ilYa(40) : '',
+    actions: articles.map(([d, , q], j) => ({
+      action: q > 1 ? `${d} (quantité ${q})` : d,
+      controle: j === articles.length - 1 ? controle : '',
+      resultat: i === 0 ? 'ok' : (i === 1 && j === 0 ? 'a_verifier' : ''),
+      date: i <= 1 ? ilYa(60 - j) : '',
+      technicien: i <= 1 ? 'Koffi KAVEGE' : '',
+      pieces: i === 1 && j === 0 ? 'Disque dur 500 Go (1)' : '',
+    })),
   }));
-  const services = recapLignes.map((l) => l.service);
+  const services = recapServices.map((s) => s.service);
   const details = {
     modele: 'recap', services, proforma_id: p.id, proforma_numero: p.numero, proforma_date: p.date,
-    periode: 'entre janvier et octobre', objet, recap_lignes: recapLignes,
+    periode: 'entre janvier et octobre', objet, recap_services: recapServices,
     recommandations: [
       'Afin de garantir la durabilité des équipements et la sécurité des données, In-Tel Services recommande :',
       '• Maintenance préventive au moins une fois par trimestre et maintenance curative en cas de besoin.',
