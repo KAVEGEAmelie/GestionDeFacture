@@ -2206,6 +2206,16 @@ ipcMain.handle('listes:add', (event, categorie, valeur) => {
   return { success: true };
 });
 
+// Noms de services / lots déjà utilisés dans les proformas et factures
+// (titres de section), pour les suggestions de saisie
+ipcMain.handle('documents:servicesUtilises', () => {
+  return db.prepare(`
+    SELECT TRIM(section_titre) AS titre FROM proforma_lignes WHERE TRIM(COALESCE(section_titre, '')) <> ''
+    UNION
+    SELECT TRIM(section_titre) FROM facture_lignes WHERE TRIM(COALESCE(section_titre, '')) <> ''
+  `).all().map((r) => r.titre);
+});
+
 ipcMain.handle('listes:delete', (event, categorie, valeur) => {
   db.prepare('DELETE FROM listes_choix WHERE categorie = ? AND valeur = ?').run(categorie, String(valeur || '').trim());
   return { success: true };

@@ -19,6 +19,16 @@
   background: #fff;
 }
 
+/* Nom du service / lot dans le tableau des lignes (proforma, facture) */
+.texte-suggestions > .titre-service-saisie {
+  font-weight: 700;
+  color: #1e3a8a;
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed #94a3b8;
+  border-radius: 0;
+}
+
 /* Grande fenêtre de description de ligne (proformas) */
 .texte-suggestions > .description-editeur-saisie {
   font-size: 0.9rem;

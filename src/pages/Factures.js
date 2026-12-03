@@ -11,6 +11,7 @@ import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import useBulkSelection, { bulkDelete } from '../hooks/useBulkSelection';
 import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
+import useServicesUtilises from '../hooks/useServicesUtilises';
 import './Clients.css';
 import './Proformas.css';
 import { useNavigate } from 'react-router-dom';
@@ -25,6 +26,7 @@ const Factures = () => {
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
+  const servicesUtilises = useServicesUtilises();
   const [factures, setFactures] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [paiementFilter, setPaiementFilter] = useState('tous');
@@ -947,9 +949,9 @@ const Factures = () => {
               <div className="lignes-header">
                 <h3>Lignes de la facture</h3>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={editAddSection} title="Regrouper les lignes suivantes sous un titre avec sous-total">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={editAddSection} title="Regrouper les lignes suivantes sous un service / lot, avec sous-total">
                     <FolderPlus size={16} />
-                    Ajouter une section
+                    Ajouter un service / lot
                   </button>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={editAddLigne}>
                     <Plus size={16} />
@@ -986,12 +988,14 @@ const Factures = () => {
                               <td colSpan="4" style={{ background: '#eef2ff', padding: '0.4rem 0.6rem' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                   <FolderPlus size={16} style={{ color: '#1e3a8a', flexShrink: 0 }} />
-                                  <input
-                                    type="text"
+                                  <TexteSuggestions
+                                    liste="recap_service"
                                     value={ligne.titre}
-                                    onChange={(e) => editLigneChange(index, 'titre', e.target.value)}
-                                    placeholder="Titre de la section"
-                                    style={{ fontWeight: 700, color: '#1e3a8a', background: 'transparent', border: 'none', borderBottom: '1px dashed #94a3b8', width: '100%' }}
+                                    onChange={(v) => editLigneChange(index, 'titre', v)}
+                                    extra={servicesUtilises}
+                                    placeholder="Nom du service / lot"
+                                    className="titre-service-saisie"
+                                    wrapperStyle={{ flex: 1 }}
                                   />
                                 </div>
                               </td>
@@ -1003,7 +1007,7 @@ const Factures = () => {
                                   type="button"
                                   className="btn-remove-ligne"
                                   onClick={() => editRemoveLigne(index)}
-                                  title="Supprimer la section (les lignes sont conservées)"
+                                  title="Supprimer le service / lot (les lignes sont conservées)"
                                 >
                                   <Trash2 size={18} />
                                 </button>

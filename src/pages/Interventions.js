@@ -31,6 +31,7 @@ import { getErrorMessage } from '../utils/errors';
 import { matchesWordPrefix } from '../utils/search';
 import SearchableSelect from '../components/Inputs/SearchableSelect';
 import TexteSuggestions, { memoriserTextesSaisis } from '../components/Inputs/TexteSuggestions';
+import useServicesUtilises from '../hooks/useServicesUtilises';
 import './Clients.css';
 import './Proformas.css';
 import './RapportsModal.css';
@@ -349,6 +350,13 @@ const Interventions = () => {
     return champs;
   }, [interventions]);
 
+  // Services : ceux des fiches + ceux des proformas et factures (titres de section)
+  const servicesUtilises = useServicesUtilises();
+  const servicesSuggeres = useMemo(
+    () => [...(textesExistants.recap_service || []), ...servicesUtilises],
+    [textesExistants, servicesUtilises]
+  );
+
   // Zone de texte avec suggestions : `champ` = nom du champ du formulaire
   const texte = (champ, { rows = 3, placeholder, multiline = true } = {}) => (
     <TexteSuggestions
@@ -658,7 +666,7 @@ const Interventions = () => {
         recap_services: services.length ? services : [nouveauServiceRecap()],
       }));
       if (services.length === 1 && !services[0].service) {
-        toast.info("Cette proforma n'a pas de sections : ses lignes sont regroupées dans un seul service, à renommer ou à répartir.");
+        toast.info("Cette proforma n'a pas de services / lots : ses lignes sont regroupées dans un seul service, à nommer ou à répartir. Astuce : dans la proforma, « Ajouter un service / lot » prépare ce regroupement.");
       }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Impossible de charger la proforma.'));
@@ -1430,7 +1438,7 @@ const Interventions = () => {
                       liste="recap_service"
                       value={svc.service}
                       onChange={(v) => updateServiceRecap(s, 'service', v)}
-                      extra={textesExistants.recap_service}
+                      extra={servicesSuggeres}
                       placeholder="Ex : Caisse principale – PC"
                     />
                   </div>
