@@ -109,6 +109,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     add: (categorie, valeur) => ipcRenderer.invoke('listes:add', categorie, valeur),
     delete: (categorie, valeur) => ipcRenderer.invoke('listes:delete', categorie, valeur)
   },
+  // Noms de services / lots déjà utilisés dans les documents (suggestions)
+  documents: {
+    servicesUtilises: () => ipcRenderer.invoke('documents:servicesUtilises')
+  },
   interventions: {
     getAll: () => ipcRenderer.invoke('interventions:getAll'),
     getById: (id) => ipcRenderer.invoke('interventions:getById', id),
