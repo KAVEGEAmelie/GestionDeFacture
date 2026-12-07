@@ -19,7 +19,8 @@
     "package": "npm run build && electron-builder",
     "postpackage": "npm run rebuild:native",
     "license:generate": "node scripts/generate-license.js",
-    "test:regression": "cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/tests/regression.cjs"
+    "test:regression": "cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/tests/regression.cjs",
+    "verif:pdf": "cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/tests/verif-mise-en-page.cjs"
   },
   "build": {
     "appId": "com.intelservices.facturation",

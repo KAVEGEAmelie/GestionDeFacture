@@ -1023,8 +1023,8 @@ const renderProformaPDF = async (proforma, parametres, options, compact) => {
   // d'attendre le bas de l'encadré somme en lettres, à gauche)
   drawSignature(doc, totalsX + totalsW / 2, totalsBottom + SIG_GAP, parametres, options.withCachet === true, compact);
 
-  // Pied de page commun
-  drawFooter(doc, parametres);
+  // (Le pied de page est déjà dessiné sur chaque page via didDrawPage / la page
+  // de débordement : le redessiner ici l'imprimait deux fois.)
 
   return doc;
 };
@@ -2468,7 +2468,9 @@ const dessinerTableauServices = (doc, { startY, services, parametres = {}, ligne
   const metaAction = (a) => [a.date ? `Le ${dateFr(a.date)}` : '', a.technicien || ''].filter(Boolean).join(' — ');
 
   // Colonne service « fusionnée » sans rowSpan (qui ne sait pas passer une
-  // page) : nom sur la 1re action, pas de trait entre les actions du groupe.
+  // page) : pas de trait entre les actions d'un même service ; le nom est
+  // dessiné après le tableau, centré (horizontalement et verticalement) sur
+  // toute la hauteur du groupe, page par page (« (suite) » sur la page suivante).
   const trait = 0.2;
   const bords = (premier, dernier) => ({ top: premier ? trait : 0, bottom: dernier ? trait : 0, left: trait, right: trait });
   const corps = [];
@@ -2478,23 +2480,31 @@ const dessinerTableauServices = (doc, { startY, services, parametres = {}, ligne
       const meta = metaAction(a);
       const premier = j === 0;
       const cellules = [{
+        // Le texte sert seulement au calcul de hauteur (effacé au dessin)
         content: premier ? (svc.service || '') : '',
         styles: { fontStyle: 'bold', lineWidth: bords(premier, j === svc.actions.length - 1) },
         _groupe: g, _premier: premier, _service: svc.service || '',
       }];
       cellules.push({ content: [a.action || '', meta].filter(Boolean).join('\n'), _meta: meta });
       if (avecPieces) cellules.push(a.pieces || '');
-      // Dernière ligne de la cellule contrôle réservée aux cases OK / À vérifier
-      // (sans texte de contrôle : une seule ligne, celle des cases)
-      cellules.push(a.controle ? `${a.controle}\n ` : ' ');
+      // Hauteur réservée : texte du contrôle + une ligne pour les cases OK / À vérifier
+      // (+ l'écart entre les deux, via un padding bas un peu plus grand)
+      cellules.push({
+        content: a.controle ? `${a.controle}\n ` : ' ', _controle: a.controle || '',
+        styles: a.controle ? { cellPadding: { top: 2, right: 2, bottom: 3, left: 2 } } : {},
+      });
       corps.push(cellules);
       actionDeLaLigne.push(a);
     });
   });
   const colCtrlIndex = avecPieces ? 3 : 2;
-  const hauteurLigne = (8.8 * 1.15) / doc.internal.scaleFactor;
-  const pageDuGroupe = {}; // groupe (service) -> dernière page où il a été dessiné
+  const taille = 8.8;
+  const hauteurLigne = (taille * 1.15) / doc.internal.scaleFactor;
   const pageDepart = doc.internal.getCurrentPageInfo().pageNumber;
+  const segments = {}; // `${groupe}-${page}` -> zone du service sur cette page
+  const largeurUtile = (cell) => cell.width - cell.padding('left') - cell.padding('right');
+  // Haut d'un bloc de `hauteur` centré verticalement dans la case (première ligne de base)
+  const debutCentre = (cell, hauteur) => cell.y + Math.max(cell.padding('top'), (cell.height - hauteur) / 2) + hauteurLigne * 0.78;
 
   doc.autoTable({
     theme: 'grid',
@@ -2506,14 +2516,14 @@ const dessinerTableauServices = (doc, { startY, services, parametres = {}, ligne
     ]],
     body: corps,
     headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle', cellPadding: 2.2 },
-    bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top', minCellHeight: services.length ? 0 : 12 },
+    bodyStyles: { fontSize: taille, cellPadding: 2, textColor: COLORS.ink, valign: 'middle', minCellHeight: services.length ? 0 : 12 },
     styles: { lineColor: COLORS.ink, lineWidth: trait },
     margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 26 },
     columnStyles: {
-      0: { cellWidth: colService },
-      1: { cellWidth: colAction },
-      ...(avecPieces ? { 2: { cellWidth: colPieces } } : {}),
-      [colCtrlIndex]: { cellWidth: colCtrl },
+      0: { cellWidth: colService, halign: 'center' },
+      1: { cellWidth: colAction, halign: 'left' },
+      ...(avecPieces ? { 2: { cellWidth: colPieces, halign: 'center' } } : {}),
+      [colCtrlIndex]: { cellWidth: colCtrl, halign: 'center' },
     },
     rowPageBreak: 'avoid',
     didDrawPage: (data) => {
@@ -2528,58 +2538,92 @@ const dessinerTableauServices = (doc, { startY, services, parametres = {}, ligne
       doc.line(contentLeft, data.cursor.y, contentLeft + colService, data.cursor.y);
     },
     willDrawCell: (data) => {
-      const raw = data.section === 'body' && data.cell.raw;
-      // Service coupé par un saut de page : nom rappelé « (suite) » et case refermée en haut
-      if (raw && raw._groupe !== undefined) {
-        const page = doc.internal.getCurrentPageInfo().pageNumber;
-        if (!raw._premier && pageDuGroupe[raw._groupe] !== page && raw._service) {
-          // Nom complet s'il tient dans la hauteur de la ligne, sinon « (suite) » seul
-          const lignesDispo = Math.max(1, Math.floor((data.cell.height - 2 * 2) / hauteurLigne));
-          const complet = doc.splitTextToSize(`${raw._service} (suite)`, colService - 4);
-          data.cell.text = complet.length <= lignesDispo ? complet : ['(suite)'];
-          data.cell.styles.fontStyle = 'italic';
-          data.cell.styles.textColor = COLORS.grey;
-          data.cell.styles.lineWidth = { ...data.cell.styles.lineWidth, top: trait };
-        }
-        pageDuGroupe[raw._groupe] = page;
-        return;
+      if (data.section !== 'body' || !data.cell.raw) return;
+      const raw = data.cell.raw;
+      // Service, action avec date / technicien, contrôle : dessinés à la main (centrés)
+      if (raw._groupe !== undefined || raw._meta || raw._controle !== undefined) {
+        raw._lignes = data.cell.text;
+        data.cell.text = [];
       }
-      // Ligne « date — technicien » : retirée du rendu normal, redessinée en gris
-      const meta = raw && raw._meta;
-      if (!meta) return;
-      const largeur = data.cell.width - data.cell.padding('left') - data.cell.padding('right');
-      const nbMeta = doc.splitTextToSize(meta, largeur).length;
-      data.cell.text = data.cell.text.slice(0, Math.max(0, data.cell.text.length - nbMeta));
     },
     didDrawCell: (data) => {
-      if (data.section !== 'body') return;
-      const meta = data.cell.raw && data.cell.raw._meta;
-      if (meta && data.column.index === 1) {
-        const largeur = data.cell.width - data.cell.padding('left') - data.cell.padding('right');
-        let ty = data.cell.y + data.cell.padding('top') + hauteurLigne * 0.8 + data.cell.text.length * hauteurLigne;
+      if (data.section !== 'body' || !data.cell.raw) return;
+      const { cell } = data;
+      const raw = cell.raw;
+
+      // Service : on mémorise la zone occupée sur cette page
+      if (raw._groupe !== undefined) {
+        const page = doc.internal.getCurrentPageInfo().pageNumber;
+        const cle = `${raw._groupe}-${page}`;
+        if (!segments[cle]) {
+          segments[cle] = { page, x: cell.x, w: cell.width, haut: cell.y, bas: cell.y + cell.height, suite: !raw._premier, service: raw._service };
+        } else {
+          segments[cle].bas = cell.y + cell.height;
+        }
+        return;
+      }
+
+      // Action + ligne grise « date — technicien », centrées verticalement
+      if (raw._meta) {
+        const metaLignes = doc.splitTextToSize(raw._meta, largeurUtile(cell));
+        const actionLignes = (raw._lignes || []).slice(0, Math.max(0, (raw._lignes || []).length - metaLignes.length));
+        let ty = debutCentre(cell, (actionLignes.length + metaLignes.length) * hauteurLigne);
+        const x = cell.x + cell.padding('left');
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(taille);
+        doc.setTextColor(...COLORS.ink);
+        actionLignes.forEach((t) => { doc.text(t, x, ty); ty += hauteurLigne; });
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(8);
         doc.setTextColor(...COLORS.grey);
-        doc.splitTextToSize(meta, largeur).forEach((t) => {
-          doc.text(t, data.cell.x + data.cell.padding('left'), ty);
-          ty += hauteurLigne;
-        });
+        metaLignes.forEach((t) => { doc.text(t, x, ty); ty += hauteurLigne; });
+        return;
       }
-      if (data.column.index !== colCtrlIndex) return;
-      const action = actionDeLaLigne[data.row.index] || {};
-      const by = data.cell.y + data.cell.height - 2.6;
-      const x = data.cell.x + 2;
-      drawFitCheckboxV11(doc, x, by, action.resultat === 'ok');
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.4);
-      doc.setTextColor(...COLORS.ink);
-      doc.text('OK', x + 4.2, by);
-      const x2 = x + 13;
-      drawFitCheckboxV11(doc, x2, by, action.resultat === 'a_verifier');
-      doc.text('À vérifier', x2 + 4.2, by);
+
+      // Contrôle : texte puis cases OK / À vérifier, le tout centré dans la case
+      if (raw._controle !== undefined) {
+        const lignes = raw._controle ? doc.splitTextToSize(raw._controle, largeurUtile(cell)) : [];
+        const ecart = lignes.length ? 1 : 0; // respiration entre le texte et les cases
+        let ty = debutCentre(cell, (lignes.length + 1) * hauteurLigne + ecart);
+        const cx = cell.x + cell.width / 2;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(taille);
+        doc.setTextColor(...COLORS.ink);
+        lignes.forEach((t) => { doc.text(t, cx, ty, { align: 'center' }); ty += hauteurLigne; });
+        ty += ecart;
+        const action = actionDeLaLigne[data.row.index] || {};
+        doc.setFontSize(8.4);
+        const largeurCases = 3 + 1.2 + doc.getTextWidth('OK') + 5 + 3 + 1.2 + doc.getTextWidth('À vérifier');
+        const x = cx - largeurCases / 2;
+        const x2 = x + 3 + 1.2 + doc.getTextWidth('OK') + 5;
+        drawFitCheckboxV11(doc, x, ty, action.resultat === 'ok');
+        doc.setTextColor(...COLORS.ink);
+        doc.text('OK', x + 4.2, ty);
+        drawFitCheckboxV11(doc, x2, ty, action.resultat === 'a_verifier');
+        doc.setTextColor(...COLORS.ink);
+        doc.text('À vérifier', x2 + 4.2, ty);
+      }
     },
   });
-  return doc.lastAutoTable.finalY;
+
+  // Noms des services, centrés sur toute la hauteur de leur groupe (page par page)
+  const finY = doc.lastAutoTable.finalY;
+  const pageFin = doc.internal.getCurrentPageInfo().pageNumber;
+  Object.values(segments).forEach((seg) => {
+    if (!seg.service) return;
+    doc.setPage(seg.page);
+    doc.setFont('helvetica', seg.suite ? 'italic' : 'bold');
+    doc.setFontSize(taille);
+    doc.setTextColor(...(seg.suite ? COLORS.grey : COLORS.ink));
+    const hauteurZone = seg.bas - seg.haut;
+    let lignes = doc.splitTextToSize(seg.suite ? `${seg.service} (suite)` : seg.service, seg.w - 4);
+    const maxLignes = Math.max(1, Math.floor((hauteurZone - 2) / hauteurLigne));
+    if (lignes.length > maxLignes) lignes = seg.suite ? ['(suite)'] : lignes.slice(0, maxLignes);
+    let ty = seg.haut + Math.max(2, (hauteurZone - lignes.length * hauteurLigne) / 2) + hauteurLigne * 0.78;
+    lignes.forEach((t) => { doc.text(t, seg.x + seg.w / 2, ty, { align: 'center' }); ty += hauteurLigne; });
+  });
+  doc.setPage(pageFin);
+  return finY;
 };
 
 export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
@@ -2612,7 +2656,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   const tableDefaults = {
     theme: 'grid',
     headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle', cellPadding: 2.2 },
-    bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top' },
+    bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'middle' },
     styles: { lineColor: COLORS.ink, lineWidth: 0.2 },
     margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 26 },
     didDrawPage: (data) => {
@@ -2737,7 +2781,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
     headStyles: { ...tableDefaults.headStyles, halign: 'center' },
     bodyStyles: { ...tableDefaults.bodyStyles, minCellHeight: 11, valign: 'middle', fontSize: 8.4 },
     columnStyles: {
-      0: { cellWidth: 14 },
+      0: { cellWidth: 14, halign: 'center' },
       1: { cellWidth: 46 },
       2: { cellWidth: contentW - 14 - 46 - 26 - 32 },
       3: { cellWidth: 26, halign: 'center' },
@@ -3436,7 +3480,7 @@ export const generateTvaVersementDetailPDF = async (versement, parametres = {}, 
       body,
       theme: 'grid',
       headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle' },
-      bodyStyles: { fontSize: 9, textColor: COLORS.ink, valign: 'top', cellPadding: 2.5 },
+      bodyStyles: { fontSize: 9, textColor: COLORS.ink, valign: 'middle', cellPadding: 2.5 },
       columnStyles,
       styles: { lineColor: COLORS.line, lineWidth: 0.15, overflow: 'linebreak' },
       rowPageBreak: 'avoid',
