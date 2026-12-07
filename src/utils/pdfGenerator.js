@@ -2185,10 +2185,10 @@ export const generateInterventionV11PDF = async (fiche, parametres = {}) => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(...COLORS.white);
-    doc.text('Désignation', contentLeft + 2.5, y + 4.4);
+    doc.text('Désignation', contentLeft + desW / 2, y + 4.4, { align: 'center' });
     doc.text('Qté', contentLeft + desW + qteW / 2, y + 4.4, { align: 'center' });
     doc.text('État', contentLeft + desW + qteW + etatW / 2, y + 4.4, { align: 'center' });
-    doc.text('Observation / Référence', contentLeft + desW + qteW + etatW + 2.5, y + 4.4);
+    doc.text('Observation / Référence', contentLeft + desW + qteW + etatW + refW / 2, y + 4.4, { align: 'center' });
     y += 6.6;
   };
   drawPiecesHead();
@@ -2384,10 +2384,38 @@ export const servicesRecapDeLaFiche = (fiche) => {
     }));
   return source.map((svc) => ({
     service: s(svc.service),
+    // Figure dans le tableau 3.1 de validation (oui par défaut)
+    a_valider: svc.a_valider !== false,
     valid_nom: s(svc.valid_nom),
     valid_date: s(svc.valid_date),
     actions: (Array.isArray(svc.actions) ? svc.actions : []).map(action),
   }));
+};
+
+// Date(s) d'intervention de la fiche récapitulative, en texte :
+// 1) dates choisies « Du / Au », 2) sinon première et dernière date des
+// actions, 3) sinon ancien texte libre (fiches d'avant), 4) sinon ''.
+// Une seule date : « le 12/03/2026 » ; deux : « du 04/01/2026 au 20/10/2026 ».
+export const periodeInterventionTexte = (fiche) => {
+  const fr = (d) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d || ''));
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : '';
+  };
+  let debut = String(fiche?.periode_debut || '').trim();
+  let fin = String(fiche?.periode_fin || '').trim();
+  if (!debut && !fin) {
+    const dates = servicesRecapDeLaFiche(fiche)
+      .flatMap((svc) => svc.actions.map((a) => a.date))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    if (dates.length) [debut, fin] = [dates[0], dates[dates.length - 1]];
+  }
+  if (!debut || !fin) {
+    const seule = fr(debut || fin);
+    return seule ? `le ${seule}` : String(fiche?.periode || '').trim();
+  }
+  if (fin < debut) [debut, fin] = [fin, debut];
+  return debut === fin ? `le ${fr(debut)}` : `du ${fr(debut)} au ${fr(fin)}`;
 };
 
 const dateFr = (value) => {
@@ -2477,7 +2505,7 @@ const dessinerTableauServices = (doc, { startY, services, parametres = {}, ligne
       'Contrôle(s) / résultat',
     ]],
     body: corps,
-    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, valign: 'middle', cellPadding: 2.2 },
+    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle', cellPadding: 2.2 },
     bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top', minCellHeight: services.length ? 0 : 12 },
     styles: { lineColor: COLORS.ink, lineWidth: trait },
     margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 26 },
@@ -2583,7 +2611,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   const ensureSpace = (yy, needed) => (yy + needed > bottomLimit ? newPage() : yy);
   const tableDefaults = {
     theme: 'grid',
-    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, valign: 'middle', cellPadding: 2.2 },
+    headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle', cellPadding: 2.2 },
     bodyStyles: { fontSize: 8.8, cellPadding: 2, textColor: COLORS.ink, valign: 'top' },
     styles: { lineColor: COLORS.ink, lineWidth: 0.2 },
     margin: { left: MARGIN, right: MARGIN, top: 18, bottom: 26 },
@@ -2632,7 +2660,7 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
     { text: '   |   Référence : ', bold: true }, valeur(proformaRef, 40),
   ]);
   y = paragraphe(y, [
-    { text: 'Date(s) d’intervention : ' }, valeur(fiche.periode, 30),
+    { text: 'Date(s) d’intervention : ' }, valeur(periodeInterventionTexte(fiche), 30),
     { text: '    Technicien(s) : ' }, valeur(fiche.intervenant, 30),
   ]);
   y = paragraphe(y, [{ text: 'Objet : ', bold: true }, valeur(fiche.objet, 80)]);
@@ -2665,8 +2693,8 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
       });
     });
   } else {
-    doc.setTextColor(...COLORS.grey);
     for (let i = 0; i < 3; i++) {
+      y = ensureSpace(y, 4);
       lignePointillee(y);
       y += 6;
     }
@@ -2674,9 +2702,14 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
   y += 5;
 
   // --- 3.1. Validation par les responsables des services ---
-  // Une ligne par service nommé, quel que soit son nombre d'actions
-  const services = servicesRemplis.filter((svc) => svc.service);
-  const lignesValidation = services.length ? services : Array.from({ length: 5 }, () => ({}));
+  // Une ligne par service concerné (nommé et coché « figure dans la
+  // validation » dans le formulaire), quel que soit son nombre d'actions.
+  // Fiche sans service nommé : 5 lignes vierges à remplir à la main.
+  const servicesNommes = servicesRemplis.filter((svc) => svc.service);
+  const services = servicesNommes.filter((svc) => svc.a_valider !== false);
+  const lignesValidation = services.length
+    ? services
+    : Array.from({ length: servicesNommes.length ? 1 : 5 }, () => ({}));
   // Titre + phrase + en-tête + première ligne ensemble ; le tableau continue
   // sur la page suivante si besoin (en-tête répété)
   y = ensureSpace(y, 10 + 12 + 10 + 11);
@@ -2737,9 +2770,14 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
     ax += 4.4 + doc.getTextWidth(option) + 6;
   });
   y += 7;
+  const obs = String(fiche.observations_globales || '').trim();
+  // Libellé + première ligne (texte ou pointillés) toujours ensemble, au-dessus du pied de page
+  y = ensureSpace(y, 5.5 + 6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...COLORS.ink);
   doc.text('Observations éventuelles :', contentLeft, y);
   y += 5.5;
-  const obs = String(fiche.observations_globales || '').trim();
   if (obs) {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(...COLORS.navySoft);
@@ -2749,8 +2787,9 @@ export const generateInterventionRecapPDF = async (fiche, parametres = {}) => {
       y += 4.8;
     });
   } else {
-    doc.setTextColor(...COLORS.grey);
     for (let i = 0; i < 2; i++) {
+      y = ensureSpace(y, 4);
+      doc.setFontSize(9);
       lignePointillee(y);
       y += 6;
     }
@@ -3396,7 +3435,7 @@ export const generateTvaVersementDetailPDF = async (versement, parametres = {}, 
       head: [head],
       body,
       theme: 'grid',
-      headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9 },
+      headStyles: { fillColor: COLORS.navy, textColor: COLORS.white, fontStyle: 'bold', fontSize: 9, halign: 'center', valign: 'middle' },
       bodyStyles: { fontSize: 9, textColor: COLORS.ink, valign: 'top', cellPadding: 2.5 },
       columnStyles,
       styles: { lineColor: COLORS.line, lineWidth: 0.15, overflow: 'linebreak' },

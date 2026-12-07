@@ -202,7 +202,8 @@ export async function insererExempleFicheRecap(a = api()) {
   const services = recapServices.map((s) => s.service);
   const details = {
     modele: 'recap', services, proforma_id: p.id, proforma_numero: p.numero, proforma_date: p.date,
-    periode: 'entre janvier et octobre', objet, recap_services: recapServices,
+    // Période calculée automatiquement à partir des dates des actions
+    periode: '', periode_debut: '', periode_fin: '', objet, recap_services: recapServices,
     recommandations: [
       'Afin de garantir la durabilité des équipements et la sécurité des données, In-Tel Services recommande :',
       '• Maintenance préventive au moins une fois par trimestre et maintenance curative en cas de besoin.',
