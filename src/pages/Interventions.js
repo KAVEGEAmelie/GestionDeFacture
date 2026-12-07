@@ -9,6 +9,7 @@ import {
   generateInterventionV11PDF,
   generateInterventionRecapPDF,
   servicesRecapDeLaFiche,
+  periodeInterventionTexte,
   FIT_RECAP_APPRECIATION_OPTIONS,
   FIT_RECAP_RECOMMANDATIONS_DEFAUT,
   FIT_CATEGORIE_OPTIONS,
@@ -82,7 +83,9 @@ const buildDefaultForm = () => ({
   proforma_id: null,
   proforma_numero: '',
   proforma_date: '',
-  periode: '',
+  periode: '', // ancien texte libre (fiches d'avant les dates Du / Au)
+  periode_debut: '',
+  periode_fin: '',
   objet: '',
   recap_services: [],
   appreciation: '',
@@ -100,7 +103,7 @@ const nouvelleActionRecap = (action = '') => ({
   action, controle: '', resultat: '', date: '', technicien: '', pieces: '',
 });
 const nouveauServiceRecap = (service = '', actions = [nouvelleActionRecap()]) => ({
-  service, valid_nom: '', valid_date: '', actions,
+  service, a_valider: true, valid_nom: '', valid_date: '', actions,
 });
 
 // Proforma -> services : une section = un service, une ligne = une action
@@ -200,6 +203,8 @@ const toStoredRecap = (form) => {
     proforma_numero: trim(form.proforma_numero),
     proforma_date: form.proforma_date || '',
     periode: trim(form.periode),
+    periode_debut: form.periode_debut || '',
+    periode_fin: form.periode_fin || '',
     objet: trim(form.objet),
     recap_services: recapServices,
     recommandations: String(form.recommandations || '').trim(),
@@ -874,25 +879,16 @@ const Interventions = () => {
             </div>
           </div>
 
-          <div className="form-row" style={{ gridTemplateColumns: '1.6fr 1fr 0.8fr' }}>
-            <div className="form-group">
-              <label>Service(s) / équipement(s)</label>
-              <TexteSuggestions
-                liste="recap_service"
-                value={svc.service}
-                onChange={(v) => updateServiceRecap(s, 'service', v)}
-                extra={servicesSuggeres}
-                placeholder="Ex : Caisse principale – PC"
-              />
-            </div>
-            <div className="form-group">
-              <label>Validé par (nom et prénom(s))</label>
-              <input type="text" value={svc.valid_nom} onChange={(e) => updateServiceRecap(s, 'valid_nom', e.target.value)} placeholder="Vide = à remplir à la main" />
-            </div>
-            <div className="form-group">
-              <label>Date de validation</label>
-              <input type="date" value={svc.valid_date} onChange={(e) => updateServiceRecap(s, 'valid_date', e.target.value)} />
-            </div>
+          {/* La validation (responsable, date) se renseigne dans la partie 3.1 */}
+          <div className="form-group">
+            <label>Service(s) / équipement(s)</label>
+            <TexteSuggestions
+              liste="recap_service"
+              value={svc.service}
+              onChange={(v) => updateServiceRecap(s, 'service', v)}
+              extra={servicesSuggeres}
+              placeholder="Ex : Caisse principale – PC"
+            />
           </div>
 
           {arr(svc.actions).map((a, j) => (
@@ -1574,7 +1570,22 @@ const Interventions = () => {
               </div>
               <div className="form-group">
                 <label>Date(s) d'intervention</label>
-                {texte('periode', { multiline: false, placeholder: 'Ex : entre janvier et octobre 2026 (vide = à remplir à la main)' })}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#6b7280', fontSize: 13 }}>Du</span>
+                  <input type="date" value={formData.periode_debut} onChange={(e) => handleChange('periode_debut', e.target.value)} />
+                  <span style={{ color: '#6b7280', fontSize: 13 }}>au</span>
+                  <input type="date" value={formData.periode_fin} min={formData.periode_debut || undefined} onChange={(e) => handleChange('periode_fin', e.target.value)} />
+                </div>
+                <small style={{ color: '#6b7280' }}>
+                  {(() => {
+                    // Aperçu de ce qui sera imprimé (dates choisies, sinon dates des actions)
+                    const apercu = periodeInterventionTexte(toStoredRecap(formData));
+                    if (formData.periode_debut || formData.periode_fin) return `Imprimé : ${apercu}`;
+                    return apercu
+                      ? `Automatique : ${apercu}${trim(formData.periode) && !arr(formData.recap_services).some((svc) => arr(svc.actions).some((a) => a.date)) ? ' (ancienne saisie)' : ' (d\'après les dates des actions)'}`
+                      : 'Vide : une seule date, ou une période ; sinon les dates des actions sont reprises automatiquement.';
+                  })()}
+                </small>
               </div>
             </div>
             <div className="form-group">
@@ -1607,6 +1618,56 @@ const Interventions = () => {
                 placeholder: 'Une recommandation par ligne ; commencez la ligne par « • » ou « - » pour une puce.',
               })}
             </div>
+          </section>
+
+          <section className="form-section">
+            <span className="form-section__eyebrow">3.1. Validation par les responsables des services</span>
+            {arr(formData.recap_services).some((svc) => trim(svc.service)) ? (
+              <>
+                <p style={{ color: '#6b7280', fontSize: 13, marginTop: 0 }}>
+                  Cochez le ou les service(s) concerné(s) : seuls ceux-là figurent dans le tableau de validation du PDF.
+                  Nom et date vides = à remplir à la main.
+                </p>
+                {arr(formData.recap_services).map((svc, s) => (trim(svc.service) ? (
+                  <div key={s} className="form-row" style={{ gridTemplateColumns: '1.6fr 1.2fr 0.8fr', alignItems: 'end' }}>
+                    <div className="form-group">
+                      <label style={{ ...checkboxRowStyle, fontWeight: 600 }}>
+                        <input
+                          type="checkbox"
+                          checked={svc.a_valider !== false}
+                          onChange={(e) => updateServiceRecap(s, 'a_valider', e.target.checked)}
+                        />
+                        {svc.service}
+                      </label>
+                    </div>
+                    <div className="form-group">
+                      <label>Nom et prénom(s) du responsable</label>
+                      <input
+                        type="text"
+                        value={svc.valid_nom}
+                        disabled={svc.a_valider === false}
+                        onChange={(e) => updateServiceRecap(s, 'valid_nom', e.target.value)}
+                        placeholder="Vide = à remplir à la main"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Date</label>
+                      <input
+                        type="date"
+                        value={svc.valid_date}
+                        disabled={svc.a_valider === false}
+                        onChange={(e) => updateServiceRecap(s, 'valid_date', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                ) : null))}
+              </>
+            ) : (
+              <p style={{ color: '#6b7280', fontSize: 13, marginTop: 0 }}>
+                Nommez au moins un service dans la partie 1 : il apparaîtra ici pour la validation.
+                Sans service, le PDF propose des lignes vierges à remplir à la main.
+              </p>
+            )}
           </section>
 
           <section className="form-section">
